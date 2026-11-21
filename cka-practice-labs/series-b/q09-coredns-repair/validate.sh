@@ -41,8 +41,9 @@ kubectl run dns-probe -n default --image=busybox:1.36 --restart=Never -- sleep 6
 kubectl wait --for=condition=Ready pod/dns-probe -n default --timeout=120s >/dev/null 2>&1 || true
 
 resolved=""
+cluster_fqdn="kubernetes.default.svc.$(cluster_domain default dns-probe)."
 for _ in $(seq 1 60); do
-  resolved=$(kubectl -n default exec dns-probe -- nslookup kubernetes.default 2>/dev/null || true)
+  resolved=$(kubectl -n default exec dns-probe -- nslookup "$cluster_fqdn" 2>/dev/null || true)
   if grep -qi 'Name:' <<<"$resolved"; then
     break
   fi
