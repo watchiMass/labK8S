@@ -2,7 +2,8 @@
 (() => {
   "use strict";
 
-  const TOTAL_SECONDS = 120 * 60;
+  const EXAM_DURATION_MINUTES = 70;
+  const TOTAL_SECONDS = EXAM_DURATION_MINUTES * 60;
   const STORAGE = {
     timer: "cka.timer.start",
     series: "cka.series",
@@ -347,7 +348,7 @@
     els.timerFill.style.background = color;
 
     if (!state.timerStart) {
-      els.timerLabel.textContent = "Time remaining: 120 minutes";
+      els.timerLabel.textContent = `Time remaining: ${EXAM_DURATION_MINUTES} minutes`;
     } else if (remaining <= 0) {
       els.timerLabel.textContent = "Time is up";
     } else if (remaining >= 60) {
@@ -498,7 +499,7 @@
 
     els.startTimer.addEventListener("click", () => {
       if (state.timerStart) {
-        if (window.confirm("Reset the timer to 120 minutes?")) {
+        if (window.confirm(`Reset the timer to ${EXAM_DURATION_MINUTES} minutes?`)) {
           startTimer();
         }
       } else {

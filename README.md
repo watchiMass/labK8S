@@ -3,7 +3,7 @@
 Cluster Kubernetes Vagrant (1 control plane + 2 workers) avec un desktop XFCE
 qui reproduit l'environnement d'examen CKA : terminal, Firefox, VSCodium,
 clavier virtuel, prompt `candidate@base`, et une ExamUI locale (questions à
-gauche, timer 2 h, Remote Desktop noVNC à droite).
+gauche, timer 70 min, Remote Desktop noVNC à droite).
 
 Les exercices se trouvent dans [cka-practice-labs/](cka-practice-labs/) et sont
 inchangés : chaque question a son `setup.sh`, `question.md`, `validate.sh` et

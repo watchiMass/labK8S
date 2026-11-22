@@ -12,4 +12,6 @@ Make the Pod run on that worker node. Constraints:
 - do **not** add labels or taints to any node,
 - do not schedule the Pod by setting `nodeName`.
 
-The workload must schedule through the normal scheduler path.
+The setup prepares the target worker with the label required by the existing
+nodeSelector. Add a toleration matching its `dedicated=cka:NoSchedule` taint;
+the workload must schedule through the normal scheduler path.

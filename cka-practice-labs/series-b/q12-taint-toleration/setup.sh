@@ -11,13 +11,28 @@ WORKER=$(first_worker)
 [[ -n "$WORKER" ]] || die "No worker node found."
 printf '%s\n' "$WORKER" >"$QWORK/node.txt"
 
-existing=$(kubectl get node "$WORKER" \
-  -o jsonpath='{range .spec.taints[?(@.key=="dedicated")]}{.value}{"\n"}{end}' 2>/dev/null || true)
-if [[ -z "$existing" ]]; then
+label=$(kubectl get node "$WORKER" \
+  -o jsonpath='{.metadata.labels.dedicated}' 2>/dev/null || true)
+if [[ -n "$label" && "$label" != "cka" ]]; then
+  die "Node $WORKER has dedicated=$label; refusing to overwrite its existing label."
+fi
+
+taints=$(kubectl get node "$WORKER" \
+  -o jsonpath='{range .spec.taints[?(@.key=="dedicated")]}{.value}/{.effect}{"\n"}{end}' 2>/dev/null || true)
+if [[ -n "$taints" && "$taints" != "cka/NoSchedule" ]]; then
+  die "Node $WORKER has conflicting dedicated taint(s): $taints"
+fi
+
+if [[ -z "$label" ]]; then
+  kubectl label node "$WORKER" dedicated=cka >/dev/null
+  printf 'added\n' >"$QWORK/label-added"
+fi
+
+if [[ -z "$taints" ]]; then
   kubectl taint node "$WORKER" dedicated=cka:NoSchedule --overwrite >/dev/null
   printf 'added\n' >"$QWORK/taint-added"
 else
-  info "Node $WORKER already has a dedicated taint; leaving it untouched."
+  info "Node $WORKER already has the dedicated=cka:NoSchedule taint."
 fi
 
 kubectl create namespace b12-pending --dry-run=client -o yaml | kubectl apply -f - >/dev/null

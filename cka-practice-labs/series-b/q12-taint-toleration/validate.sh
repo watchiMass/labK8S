@@ -15,13 +15,17 @@ taint=$(kubectl get node "$WORKER" \
   -o jsonpath='{range .spec.taints[?(@.key=="dedicated")]}{.value}/{.effect}{"\n"}{end}' 2>/dev/null || true)
 check_contains "worker still has the dedicated=cka:NoSchedule taint" "$taint" "cka/NoSchedule"
 
+label=$(kubectl get node "$WORKER" \
+  -o jsonpath='{.metadata.labels.dedicated}' 2>/dev/null || true)
+check_eq "target worker has the dedicated=cka label required by nodeSelector" "$label" "cka"
+
 selector=$(kubectl -n "$NS" get deployment gpu-worker \
   -o jsonpath='{.spec.template.spec.nodeSelector.dedicated}' 2>/dev/null || true)
 check_eq "nodeSelector dedicated=cka is unchanged" "$selector" "cka"
 
 tols=$(kubectl -n "$NS" get deployment gpu-worker \
   -o jsonpath='{range .spec.template.spec.tolerations[*]}{.key}/{.operator}/{.value}/{.effect}{"\n"}{end}' 2>/dev/null || true)
-if grep -Eq '^dedicated/(Equal|Exists)/(cka)?/NoSchedule$' <<<"$tols"; then
+if grep -Eq '^dedicated/(Equal|)/cka/(NoSchedule)?$|^dedicated/Exists//(NoSchedule)?$' <<<"$tols"; then
   pass "Deployment tolerates dedicated=cka:NoSchedule"
 else
   fail "Deployment does not have a matching toleration (got: $tols)"
