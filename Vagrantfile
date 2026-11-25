@@ -12,9 +12,9 @@ DESKTOP_PASSWORD = ENV.fetch("CKA_DESKTOP_PASSWORD", "candidate")
 VNC_PASSWORD     = ENV.fetch("CKA_VNC_PASSWORD", "cka-lab1")[0, 8]
 
 NODES = [
-  { vm: "cp1", host: "base",   ip: CP_IP,           cpus: 4, memory: 6144, disk: 40, role: "cp" },
-  { vm: "w1",  host: "node01", ip: "192.168.56.11", cpus: 2, memory: 2048, disk: 20, role: "worker" },
-  { vm: "w2",  host: "node02", ip: "192.168.56.12", cpus: 2, memory: 2048, disk: 20, role: "worker" },
+  { vm: "cp1", host: "base",   ip: CP_IP,           cpus: 4, memory: 4096, disk: 40, role: "cp" },
+  { vm: "w1",  host: "node01", ip: "192.168.56.11", cpus: 2, memory: 1024, disk: 20, role: "worker" },
+  { vm: "w2",  host: "node02", ip: "192.168.56.12", cpus: 2, memory: 1024, disk: 20, role: "worker" },
 ]
 
 # Clé SSH de labo : hôte -> base, et base -> workers.
