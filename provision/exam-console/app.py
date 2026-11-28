@@ -24,14 +24,23 @@ except ImportError:  # pragma: no cover - installed by provisioning
     markdown_lib = None
 
 SERIES_TITLES = {
-    "series-a": "Series A — Security, policy and configuration",
-    "series-b": "Series B — Troubleshooting and node operations",
-    "series-c": "Series C — Workloads, storage and networking",
-    "series-d": "Series D — Very difficult mixed scenarios",
+    "troubleshooting": "Troubleshooting (30%)",
+    "architecture": "Cluster Architecture, Installation & Configuration (25%)",
+    "networking": "Services & Networking (20%)",
+    "mini-exams": "Mixed mini-exams",
 }
 
-SERIES_RE = re.compile(r"^series-[a-z]$")
-SLUG_RE = re.compile(r"^q[0-9]{2}-[a-z0-9-]+$")
+SERIES_RE = re.compile(r"^(troubleshooting|architecture|networking|mini-exams)$")
+SLUG_RE = re.compile(r"^[0-9a-z][a-z0-9-]+$")
+
+
+def question_file(qdir: Path) -> Path | None:
+    """Returns README.md (new layout) or question.md (legacy), if present."""
+    for name in ("README.md", "question.md"):
+        candidate = qdir / name
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 def is_relative_to(path: Path, base: Path) -> bool:
@@ -47,13 +56,15 @@ def discover_series(labs_dir: Path) -> list[dict]:
     if not labs_dir.is_dir():
         return series
 
-    for series_dir in sorted(labs_dir.glob("series-*"), key=lambda p: p.name):
-        if not series_dir.is_dir():
+    for series_dir in sorted(labs_dir.iterdir(), key=lambda p: p.name):
+        if not series_dir.is_dir() or not SERIES_RE.fullmatch(series_dir.name):
             continue
         questions = []
-        for qdir in sorted(series_dir.glob("q*"), key=lambda p: p.name):
-            qfile = qdir / "question.md"
-            if not qfile.is_file():
+        for qdir in sorted(series_dir.iterdir(), key=lambda p: p.name):
+            if not qdir.is_dir():
+                continue
+            qfile = question_file(qdir)
+            if qfile is None:
                 continue
             text = qfile.read_text(encoding="utf-8", errors="replace")
             title = ""
@@ -77,8 +88,8 @@ def question_payload(labs_dir: Path, series: str, slug: str) -> dict | None:
         return None
 
     qdir = labs_dir / series / slug
-    qfile = qdir / "question.md"
-    if not qfile.is_file() or not is_relative_to(qfile, labs_dir):
+    qfile = question_file(qdir)
+    if qfile is None or not is_relative_to(qfile, labs_dir):
         return None
 
     text = qfile.read_text(encoding="utf-8", errors="replace")

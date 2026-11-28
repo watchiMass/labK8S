@@ -188,9 +188,9 @@
     [
       `cd ~/cka-practice-labs/${dir}`,
       "bash setup.sh",
-      "cat question.md",
+      "cat README.md",
       "bash validate.sh",
-      "bash cleanup.sh",
+      "bash reset.sh",
     ].forEach((command) => {
       const row = document.createElement("div");
       row.className = "helper-command";

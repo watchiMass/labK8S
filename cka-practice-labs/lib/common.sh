@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Shared helpers for the CKA practice labs.
-# This file is meant to be sourced by setup.sh / validate.sh / cleanup.sh.
+# This file is meant to be sourced by setup.sh / validate.sh / reset.sh.
 # Do not execute it directly.
 
 CKA_REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -214,4 +214,149 @@ ensure_gateway_api() {
   kubectl wait --for=condition=Established \
     crd/httproutes.gateway.networking.k8s.io --timeout=60s >/dev/null \
     || die "Gateway API CRDs were applied but did not become Established."
+}
+
+# Ensures ingress-nginx is installed and Available. The Service is type NodePort
+# (bare-metal manifest); query its http nodePort with:
+#   kubectl -n ingress-nginx get svc ingress-nginx-controller \
+#     -o jsonpath='{.spec.ports[?(@.name=="http")].nodePort}'
+ensure_ingress_nginx() {
+  if kubectl -n ingress-nginx get deployment ingress-nginx-controller >/dev/null 2>&1; then
+    kubectl -n ingress-nginx wait --for=condition=Available \
+      deployment/ingress-nginx-controller --timeout=300s >/dev/null 2>&1 || true
+    return 0
+  fi
+  info "Installing ingress-nginx (controller-v1.13.3)..."
+  kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.13.3/deploy/static/provider/baremetal/deploy.yaml >/dev/null \
+    || die "Could not install ingress-nginx (internet access required)."
+  kubectl -n ingress-nginx wait --for=condition=Available \
+    deployment/ingress-nginx-controller --timeout=300s >/dev/null \
+    || die "ingress-nginx controller did not become Available."
+}
+
+# Ensures MetalLB is installed (controller + speakers). Pools/ advertisements are
+# left to the exercise.
+ensure_metallb() {
+  if kubectl -n metallb-system get deployment controller >/dev/null 2>&1; then
+    kubectl -n metallb-system wait --for=condition=Available \
+      deployment/controller --timeout=300s >/dev/null 2>&1 || true
+    return 0
+  fi
+  info "Installing MetalLB (v0.14.9)..."
+  kubectl apply -f https://raw.githubusercontent.com/metallb/metallb/v0.14.9/config/manifests/metallb-native.yaml >/dev/null \
+    || die "Could not install MetalLB (internet access required)."
+  kubectl -n metallb-system wait --for=condition=Available \
+    deployment/controller --timeout=300s >/dev/null \
+    || die "MetalLB controller did not become Available."
+}
+
+# ---------------------------------------------------------------------------
+# Helpers shared by the targeted series (troubleshooting / architecture /
+# networking / mini-exams).
+# ---------------------------------------------------------------------------
+
+# Deletes namespaces idempotently and waits for termination.
+delete_namespaces() {
+  local ns
+  for ns in "$@"; do
+    kubectl delete namespace "$ns" --ignore-not-found --wait=true --timeout=180s >/dev/null 2>&1 || true
+  done
+}
+
+# Accepts "180" or "180s" and prints a kubectl-compatible duration.
+duration() {
+  local value="$1"
+  [[ "$value" =~ ^[0-9]+$ ]] && value="${value}s"
+  printf '%s\n' "$value"
+}
+
+# Waits for a Deployment rollout and for every replica to be Ready.
+wait_deployment() {
+  local ns="$1" name="$2" timeout want ready
+  timeout=$(duration "${3:-180s}")
+  kubectl -n "$ns" rollout status "deployment/$name" --timeout="$timeout" >/dev/null 2>&1 || return 1
+  want=$(kubectl -n "$ns" get deployment "$name" -o jsonpath='{.spec.replicas}' 2>/dev/null || echo 0)
+  ready=$(kubectl -n "$ns" get deployment "$name" -o jsonpath='{.status.readyReplicas}' 2>/dev/null || echo 0)
+  (( ${ready:-0} >= ${want:-1} ))
+}
+
+pod_phase() {
+  kubectl -n "$1" get pod "$2" -o jsonpath='{.status.phase}' 2>/dev/null || true
+}
+
+pod_ready() {
+  [[ "$(kubectl -n "$1" get pod "$2" \
+    -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" == "True" ]]
+}
+
+pod_ip() {
+  kubectl -n "$1" get pod "$2" -o jsonpath='{.status.podIP}' 2>/dev/null || true
+}
+
+# Ready endpoint addresses published through EndpointSlices for a Service.
+endpoint_addresses() {
+  kubectl -n "$1" get endpointslices -l "kubernetes.io/service-name=$2" \
+    -o jsonpath='{range .items[*].endpoints[*]}{.addresses[0]}{"\n"}{end}' 2>/dev/null \
+    | sed '/^$/d' | sort -u
+}
+
+endpoint_count() {
+  endpoint_addresses "$1" "$2" | wc -l | tr -d ' '
+}
+
+node_internal_ip() {
+  kubectl get node "$1" \
+    -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null || true
+}
+
+ready_worker_count() {
+  kubectl get nodes -l '!node-role.kubernetes.io/control-plane' --no-headers 2>/dev/null \
+    | awk '$2 == "Ready" {n++} END {print n + 0}'
+}
+
+# Fails unless the current host is a kubeadm control-plane node.
+require_kubeadm_control_plane() {
+  [[ -d /etc/kubernetes/manifests ]] \
+    || die "This exercise must run on a kubeadm control-plane node (/etc/kubernetes/manifests is missing)."
+  [[ -f /etc/kubernetes/pki/ca.crt ]] \
+    || die "kubeadm PKI not found under /etc/kubernetes/pki."
+}
+
+ensure_helm() {
+  need_cmd helm "Install Helm 3: https://helm.sh/docs/intro/install/"
+}
+
+# --- CoreDNS helpers -------------------------------------------------------
+coredns_get_corefile() {
+  kubectl -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}' 2>/dev/null || true
+}
+
+# Replaces data.Corefile with the content of $1 and restarts CoreDNS.
+coredns_set_corefile() {
+  local file="$1" patch
+  [[ -f "$file" ]] || die "Corefile not found: $file"
+  patch=$(mktemp)
+  {
+    echo "data:"
+    echo "  Corefile: |"
+    sed 's/^/    /' "$file"
+  } > "$patch"
+  kubectl -n kube-system patch configmap coredns --type=merge --patch-file "$patch" >/dev/null \
+    || { rm -f "$patch"; die "Could not patch the CoreDNS ConfigMap."; }
+  rm -f "$patch"
+  coredns_restart
+}
+
+coredns_restart() {
+  kubectl -n kube-system rollout restart deployment/coredns >/dev/null 2>&1 || true
+  kubectl -n kube-system rollout status deployment/coredns --timeout=120s >/dev/null 2>&1 || true
+}
+
+# Picks a Ready worker, writes its name to $1 (default ./node.txt) and prints it.
+record_worker() {
+  local out="${1:-node.txt}" node
+  node=$(first_worker)
+  [[ -n "$node" ]] || die "No worker node found; this exercise needs a 3-node lab."
+  printf '%s\n' "$node" > "$out"
+  printf '%s\n' "$node"
 }

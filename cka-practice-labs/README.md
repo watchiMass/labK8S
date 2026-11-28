@@ -1,204 +1,189 @@
-# CKA Practice Labs
+# CKA Practice Labs — Targeted Series
 
-Four independent series of hands-on CKA practice exercises, in the same format as the
-Killercoda CKA course: every question has its own `setup.sh`, `question.md`, `validate.sh`
-and `cleanup.sh`.
+Hands-on labs focused on the three heaviest domains of the **Certified
+Kubernetes Administrator (CKA)** exam, aligned with the official
+[CKA v1.37 curriculum](https://github.com/cncf/curriculum/blob/main/CKA_Curriculum_v1.37.pdf):
 
-The exercises are deliberately **harder and more multi-step than the real exam**. Many of
-them combine two or three exam objectives in one task, and most validators test behaviour
-(DNS resolution, HTTP reachability, rollout state, scheduler placement), not just YAML
-fields.
+| CKA domain | Weight | Series |
+|---|---|---|
+| Troubleshooting | 30% | [`troubleshooting/`](troubleshooting/) (12 exercises) |
+| Cluster Architecture, Installation & Configuration | 25% | [`architecture/`](architecture/) (12 exercises) |
+| Services & Networking | 20% | [`networking/`](networking/) (12 exercises) |
+| Mixed | — | [`mini-exams/`](mini-exams/) (2 timed exams) |
 
-- **Series A — Security, policy and configuration** (16 questions)
-- **Series B — Troubleshooting and node operations** (16 questions)
-- **Series C — Workloads, storage and networking** (16 questions)
-- **Series D — Very difficult mixed scenarios** (16 questions)
+Each exercise is a self-contained directory with a task statement, a fault or
+scenario injector, a behaviour-based validator and an idempotent reset. Task
+statements are in English, like the real exam; **solutions and explanations are
+in French** (`solution.md`).
 
-Each series is self-contained. Questions within a series are independent of each other:
-run `setup.sh`, solve, `validate.sh`, then `cleanup.sh` before moving on. Series D is the
-hardest: expect admission control, RBAC delegation, partitioned rollouts, PDB-aware
-maintenance, CoreDNS rewrites, CEL validation, etcd restore and bound-token invalidation.
+The full test log and the fixes made during validation are in
+[VALIDATION.md](VALIDATION.md).
+
+## Contents
+
+- [Requirements](#requirements)
+- [Environment tags](#environment-tags)
+- [How to use an exercise](#how-to-use-an-exercise)
+- [Troubleshooting series](#troubleshooting-series)
+- [Architecture series](#architecture-series)
+- [Networking series](#networking-series)
+- [Mini-exams](#mini-exams)
+- [Notes and limitations](#notes-and-limitations)
 
 ## Requirements
 
 | Requirement | Notes |
 |---|---|
-| `kubectl` with cluster-admin | Any kubeconfig; the labs do not care how you got it. |
-| A disposable lab cluster | Series B edits control-plane files and restarts kubelet/scheduler/CoreDNS. Never run it on production. |
-| 1 control plane + 2 workers (recommended) | B14 needs 2 schedulable workers. C12 assumes 2 workers. Most other questions work with 1 worker. |
-| CNI with NetworkPolicy support | Cilium or Calico. Flannel does **not** enforce NetworkPolicy, so A05/A06 cannot pass on it. The included Vagrantfile uses Cilium. |
-| Internet access from the cluster | Images are pulled from Docker Hub / registry.k8s.io. Some setups install local-path-provisioner, Gateway API CRDs or etcd client tools. |
-| `helm` for A13 | Only that question needs it. |
-| kubeadm + containerd + systemd for Series B | B01, B02, B04–B09, B15 rely on the standard kubeadm layout (`/etc/kubernetes/manifests`, `/var/lib/kubelet`, `/etc/kubernetes/pki`). |
-| Kubernetes 1.30+ for D01 | ValidatingAdmissionPolicy is stable from 1.30. D07 needs CEL CRDs (1.25+), D10 needs native sidecars (1.29+). |
-| Two workers + clean lab for D04 | D04 drains a worker; any other workload on that node is evicted. |
-| kubeadm control plane + sudo for D14/D15 | D14 uses `kubectl debug node`; D15 restores etcd and starts a temporary etcd on localhost ports 12379/12380. |
+| Kubernetes 1.36/1.37 kubeadm cluster | The Vagrant lab in the parent repository provides 1 control plane + 2 workers. A Killercoda CKA/kubeadm environment works for the `both` exercises. |
+| Cluster-admin `kubectl` | The scripts use `kubectl` from `PATH`; node-level exercises also use `sudo` and `ssh` to workers. |
+| CNI enforcing NetworkPolicy | Cilium or Calico. Flannel does not enforce NetworkPolicy, so the policy exercises cannot pass with it. |
+| `helm` | Helm exercises (`architecture/07-helm-release`, `mini-exams/me02-network-and-delivery`). |
+| `openssl`, `curl`, `timeout` | Certificate, HTTP and timeout checks. |
+| etcd client tools | The etcd exercise downloads `etcdctl`/`etcdutl` into `tools/` if they are missing. |
+| Internet access | Images, ingress-nginx, MetalLB, Gateway API CRDs, local-path provisioner, Helm charts and the optional v1.37 packages. |
+| 2+ workers, SSH control-plane → workers | Only for `kubeadm-VMs` exercises: node health, drain, join, runtime config, upgrade, rebuild, MetalLB, CNI recovery, ME01. |
 
-## How to use a question
+## Environment tags
 
-```bash
-git clone <your-fork-url> cka-practice-labs
-cd cka-practice-labs/series-a/q01-contexts-csr
+- **`both`** — runs on the 3-node Vagrant kubeadm lab **and** on a
+  Killercoda CKA/kubeadm environment. No worker SSH or multi-node placement is
+  required.
+- **`kubeadm-VMs`** — requires the Vagrant lab: 2 workers, SSH from the
+  control plane to workers, multi-node placement, or node-level package
+  operations.
 
-bash setup.sh        # prepares namespaces/resources and the work directory
-cat question.md      # solve the task in your terminal
-bash validate.sh     # exit code 0 = solved, 1 = not yet
-bash cleanup.sh      # removes what setup.sh created
-```
+Some exercises install shared components on first run (`ingress-nginx`,
+`MetalLB`, Gateway API CRDs, `local-path-provisioner`). These are left installed
+by `reset.sh`; subsequent runs reuse them.
 
-`validate.sh` prints one `[PASS]`/`[FAIL]` line per check. It is safe to run repeatedly.
-
-### Work directory
-
-Each question uses its own directory in the cloned repository for setup files,
-learner-created files, and validation. Change into the question's directory, run
-`setup.sh`, create your answer files there, then run `validate.sh` and `cleanup.sh`.
-
-Series B questions require `sudo` for node-level changes; the scripts use it where needed
-and restore original files in `cleanup.sh`. Series D also touches node state in D05/D14/D15.
-**Run cleanup even if you could not solve the question** — otherwise kubelet, scheduler,
-CoreDNS, taints or a temporary etcd process may be left behind.
-
-## Using this on Killercoda
-
-Open a Killercoda Kubernetes terminal (the CKA course environment is ideal), clone this
-repository and run the questions from their directories.
-The CKA course environment also has two workers and the expected certificates/tools.
-
-> The free single-node Killercoda playground does not have the kubeadm control-plane file
-> layout or a second worker. Series A, Series C and most of Series D work; Series B and
-> D14/D15 need the CKA course environment or your own kubeadm cluster.
-
-## Using this on the included Vagrant lab
-
-The included Vagrant environment recreates the CKA exam desktop (XFCE + terminal + Firefox
-+ VSCodium) behind a local ExamUI. See the repository [README](../README.md) for the full
-setup, access URLs, credentials, keyboard, Firefox restrictions and troubleshooting.
-
-Quick start from the repository root:
+## How to use an exercise
 
 ```bash
-vagrant up
-# Then open http://192.168.56.10:8080/ in your host browser.
+cd cka-practice-labs/<series>/<NN-exercise>
+bash setup.sh        # create the scenario / inject the fault(s)
+cat README.md        # solve the task from this directory
+bash validate.sh     # prints [PASS]/[FAIL]; exit 0 only when solved
+bash reset.sh        # restore the environment (even if unsolved)
 ```
 
-- The desktop runs on `base` (Vagrant machine `cp1`) as user `candidate`
-  (`candidate` / `candidate`); the terminal prompt is `candidate@base:~$`.
-- The labs are already available at `~/cka-practice-labs` inside the desktop.
-- From the desktop terminal: `ssh node01` / `ssh node02` for worker tasks.
-- `vagrant ssh cp1` remains available for host-level administration.
-- The keyboard starts in FR AZERTY; use the panel keyboard indicator or
-  `cka-keyboard us` to practise the real exam's US layout.
-- Re-provision safely without rerunning `kubeadm init`:
+Rules that apply to every exercise:
 
-```bash
-vagrant provision cp1 --provision-with desktop-assets,desktop,desktop-config,exam-console-files,exam-console,labs-files,labs
-```
+- Run **one exercise at a time** and `reset.sh` before moving to the next.
+- `setup.sh` is safe to re-run; `reset.sh` is idempotent.
+- Node-level exercises must run on the kubeadm control-plane node; `setup.sh`
+  writes a neutral `node.txt` when a specific worker is involved.
+- `validate.sh` tests behaviour (DNS, HTTP, endpoints, scheduling, RBAC), not
+  the exact YAML the candidate wrote.
+- Read `solution.md` only after attempting the task.
 
-- To rebuild everything (destructive): `vagrant destroy -f && vagrant up`.
+Mini-exams use the same workflow but `validate.sh` prints a weighted score; you
+need **100/100**. They are intended to be run in 60 minutes without consulting
+the solutions.
 
-For B06, run the `openssl` commands on the worker (`ssh node01`) and write the report file
-in the question directory on `base`.
+## Troubleshooting series
 
-## Series overview
+| # | Directory | Title | Level | Min | Pts | Environment |
+|---|---|---|---|---|---|---|
+| T01 | [`01-node-health`](troubleshooting/01-node-health/) | Worker node recovery | 1 | 7 | 50 | kubeadm-VMs |
+| T02 | [`02-scheduling-failure`](troubleshooting/02-scheduling-failure/) | Batch workload placement | 1 | 6 | 50 | both |
+| T03 | [`03-app-restarts`](troubleshooting/03-app-restarts/) | Orders API restart loop | 1 | 7 | 50 | both |
+| T04 | [`04-image-rollout`](troubleshooting/04-image-rollout/) | Catalog rollout blocked | 1 | 6 | 50 | both |
+| T05 | [`05-service-reachability`](troubleshooting/05-service-reachability/) | Service reachability | 2 | 10 | 85 | both |
+| T06 | [`06-scheduling-stall`](troubleshooting/06-scheduling-stall/) | Scheduling stall | 2 | 10 | 85 | both |
+| T07 | [`07-control-plane-outage`](troubleshooting/07-control-plane-outage/) | Control-plane outage | 3 | 15 | 120 | both |
+| T08 | [`08-name-resolution`](troubleshooting/08-name-resolution/) | Name resolution | 2 | 10 | 85 | both |
+| T09 | [`09-access-denied`](troubleshooting/09-access-denied/) | Access denied | 2 | 10 | 85 | both |
+| T10 | [`10-traffic-isolation`](troubleshooting/10-traffic-isolation/) | Traffic isolation | 3 | 15 | 120 | both |
+| T11 | [`11-volume-binding`](troubleshooting/11-volume-binding/) | Volume binding | 3 | 15 | 120 | both |
+| T12 | [`12-certificate-lifecycle`](troubleshooting/12-certificate-lifecycle/) | Certificate lifecycle | 2 | 10 | 85 | both |
 
-### Series A — Security, policy and configuration
+Covered skills: kubelet/systemd, taints and scheduling, pod logs and rollout
+diagnosis, image pulls, Service selectors/targetPorts/EndpointSlices,
+kube-scheduler and apiserver static Pods, CoreDNS, RBAC, NetworkPolicy, PV/PVC
+binding and certificate renewal.
 
-| # | Question | Main skills |
-|---|---|---|
-| A01 | Contexts, CSR and kubeconfig | client certs, CSR approval, kubeconfig, RBAC |
-| A02 | RBAC with `resourceNames` | name-scoped permissions, `auth can-i` |
-| A03 | Aggregated ClusterRole | aggregation, ClusterRole vs RoleBinding |
-| A04 | Pod Security Admission | `restricted` profile, namespace labels |
-| A05 | NetworkPolicy default deny + DNS | ingress/egress deny, DNS allow |
-| A06 | Cross-namespace NetworkPolicy | namespaceSelector + podSelector |
-| A07 | ResourceQuota and LimitRange | quota keys, admission rejection |
-| A08 | Hardened securityContext | non-root, read-only root, capabilities, seccomp |
-| A09 | Projected SA token | TokenRequest volume, in-cluster API call |
-| A10 | Kustomize HPA | overlays, removing resources, prod-only patch |
-| A11 | Kustomize images/patches/labels | transformers, patches, live rollout |
-| A12 | CRD and custom resource | schema, printer columns, validation |
-| A13 | Helm install/upgrade/rollback | chart authoring, releases, history |
-| A14 | Server-side apply conflicts | field managers, `--force-conflicts` |
-| A15 | PodDisruptionBudget | selector, allowed disruptions |
-| A16 | PriorityClass | values, preemption policy, pod priority |
+## Architecture series
 
-### Series B — Troubleshooting and node operations
+| # | Directory | Title | Level | Min | Pts | Environment |
+|---|---|---|---|---|---|---|
+| A01 | [`01-rbac-scoped`](architecture/01-rbac-scoped/) | Scoped RBAC for a developer | 1 | 6 | 50 | both |
+| A02 | [`02-serviceaccount-access`](architecture/02-serviceaccount-access/) | Cluster-wide node access for a ServiceAccount | 1 | 7 | 50 | both |
+| A03 | [`03-node-maintenance`](architecture/03-node-maintenance/) | Worker node maintenance | 1 | 7 | 50 | kubeadm-VMs |
+| A04 | [`04-certificates`](architecture/04-certificates/) | Control-plane certificate renewal | 1 | 7 | 50 | both |
+| A05 | [`05-node-join`](architecture/05-node-join/) | Rejoin a worker node | 2 | 12 | 85 | kubeadm-VMs |
+| A06 | [`06-etcd-backup-restore`](architecture/06-etcd-backup-restore/) | etcd snapshot and restore | 2 | 12 | 85 | both |
+| A07 | [`07-helm-release`](architecture/07-helm-release/) | Helm release lifecycle | 2 | 10 | 85 | both |
+| A08 | [`08-kustomize-overlay`](architecture/08-kustomize-overlay/) | Kustomize production overlay | 2 | 10 | 85 | both |
+| A09 | [`09-crd-operator`](architecture/09-crd-operator/) | Custom resource and operator | 2 | 12 | 85 | both |
+| A10 | [`10-runtime-config`](architecture/10-runtime-config/) | Worker runtime recovery | 3 | 15 | 120 | kubeadm-VMs |
+| A11 | [`11-cluster-upgrade`](architecture/11-cluster-upgrade/) | Cluster upgrade | 3 | 18 | 120 | kubeadm-VMs |
+| A12 | [`12-rebuild-cluster`](architecture/12-rebuild-cluster/) | Rebuild the cluster from scratch | 3 | 25 | 120 | kubeadm-VMs |
 
-| # | Question | Main skills |
-|---|---|---|
-| B01 | Fix kubelet | kubelet config, systemd, node Ready |
-| B02 | Static Pod + NodePort Service | static manifests, mirror pods, endpoints |
-| B03 | Control-plane inventory | processes vs static pods vs pods |
-| B04 | etcd snapshot, status and restore | etcdctl, etcdutl, cert flags |
-| B05 | Certificate expiration and renewal | openssl, `kubeadm certs` |
-| B06 | Kubelet client/server cert info | TLS bootstrap, issuer/EKU on a worker |
-| B07 | Stop scheduler, manual scheduling | static pod removal, Binding/nodeName |
-| B08 | Fix a broken scheduler | bad static-pod flag, kubelet reload |
-| B09 | Repair CoreDNS | Corefile, configmap, DNS test |
-| B10 | CrashLoopBackOff | logs, env fix, rollout |
-| B11 | Empty Service endpoints | selector + targetPort debugging |
-| B12 | Taint/toleration scheduling | fix Pending pod without touching node |
-| B13 | DaemonSet on all nodes | control-plane toleration, desired count |
-| B14 | Drain and uncordon | maintenance, availability, PDB-free drain |
-| B15 | Cluster events + crictl | event capture, container restart |
-| B16 | Rollout rollback | ImagePullBackOff, `kubectl rollout undo` |
+Covered skills: RBAC (Role/ClusterRole/bindings/ServiceAccounts), drain and
+cordon, kubeadm certificates, join/reset, etcd snapshot/restore, Helm,
+Kustomize, CRDs/operators, containerd/CRI and kubelet configuration, cluster
+upgrade, and a full kubeadm + Cilium rebuild. HA concepts are discussed in the
+upgrade and rebuild solutions; the lab has a single control plane.
 
-### Series C — Workloads, storage and networking
+## Networking series
 
-| # | Question | Main skills |
-|---|---|---|
-| C01 | DNS / FQDN / headless Service | service, headless and Pod DNS forms |
-| C02 | Manual Endpoints | selector-less Service, external endpoint |
-| C03 | StorageClass + dynamic provisioning | WaitForFirstConsumer, Retain, Job PVC |
-| C04 | Static PV/PVC binding | storageClass, volumeName, hostPath |
-| C05 | ConfigMap hot reload + immutable CM | volume updates, immutability |
-| C06 | Multi-container shared volume | emptyDir, downward API, sidecar |
-| C07 | HPA behaviour | autoscaling/v2, scale policies |
-| C08 | CronJob | schedule, concurrency, history limits |
-| C09 | Job completions/parallelism | completions, backoff, deadline |
-| C10 | Gateway API HTTPRoute | parentRef, path/header matches |
-| C11 | StatefulSet + headless Service | stable identity, volumeClaimTemplates |
-| C12 | topologySpreadConstraints | one Pod per node, Pending overflow |
-| C13 | QoS classes | Guaranteed / Burstable / BestEffort |
-| C14 | kubectl debug | ephemeral container on a running Pod |
-| C15 | kubectl sorting scripts | `--sort-by`, all namespaces |
-| C16 | Operator, CRDs, RBAC, Kustomize | logs → RBAC fix → overlay deploy |
+| # | Directory | Title | Level | Min | Pts | Environment |
+|---|---|---|---|---|---|---|
+| N01 | [`01-service-types`](networking/01-service-types/) | Service types | 1 | 7 | 50 | both |
+| N02 | [`02-external-endpoints`](networking/02-external-endpoints/) | External endpoints | 1 | 6 | 50 | both |
+| N03 | [`03-dns-customization`](networking/03-dns-customization/) | Cluster DNS customization | 1 | 7 | 50 | both |
+| N04 | [`04-ingress-routing`](networking/04-ingress-routing/) | Ingress routing | 1 | 8 | 50 | both |
+| N05 | [`05-ingress-policy`](networking/05-ingress-policy/) | Ingress policy | 2 | 10 | 85 | both |
+| N06 | [`06-egress-policy`](networking/06-egress-policy/) | Egress policy | 2 | 10 | 85 | both |
+| N07 | [`07-gateway-route`](networking/07-gateway-route/) | Gateway route | 2 | 12 | 85 | both |
+| N08 | [`08-loadbalancer`](networking/08-loadbalancer/) | Load balancer | 2 | 12 | 85 | kubeadm-VMs |
+| N09 | [`09-proxy-path`](networking/09-proxy-path/) | Proxy path | 2 | 10 | 85 | both |
+| N10 | [`10-policy-matrix`](networking/10-policy-matrix/) | Policy matrix | 3 | 15 | 120 | both |
+| N11 | [`11-tls-and-isolation`](networking/11-tls-and-isolation/) | TLS and isolation | 3 | 15 | 120 | both |
+| N12 | [`12-cni-recovery`](networking/12-cni-recovery/) | CNI recovery | 3 | 15 | 120 | kubeadm-VMs |
 
-### Series D — Very difficult mixed scenarios
+Covered skills: ClusterIP/NodePort/LoadBalancer/headless, EndpointSlices,
+CoreDNS, ingress-nginx, NetworkPolicy ingress/egress with selectors and
+`ipBlock`, Gateway API, MetalLB, kube-proxy modes, a multi-namespace policy
+matrix, TLS termination with isolation, and Cilium recovery.
 
-| # | Question | Main skills |
-|---|---|---|
-| D01 | ValidatingAdmissionPolicy | CEL validation, namespace-scoped binding |
-| D02 | Delegated RBAC | `bind` on selected ClusterRoles, escalation prevention |
-| D03 | Partitioned StatefulSet rollout | updateStrategy partition, mixed Pod images |
-| D04 | PDB-aware drain | scale-out, eviction API, availability |
-| D05 | CoreDNS rewrite alias | Corefile plugin, cluster DNS, service ClusterIP |
-| D06 | PriorityClass-scoped quotas | scopeSelector, admission rejection |
-| D07 | CRD with CEL rules | transition rules, immutability, validation |
-| D08 | Kustomize component | Component, configMapGenerator merge, hash references |
-| D09 | Gateway API canary | weights, header match, URLRewrite, RequestRedirect |
-| D10 | Native sidecar | restartable init container, shared emptyDir |
-| D11 | Selector migration | immutable selector, zero-downtime cutover |
-| D12 | Indexed Job | completionMode Indexed, `JOB_COMPLETION_INDEX` |
-| D13 | Projected volume | items, per-file modes, downwardAPI |
-| D14 | Node debug | `kubectl debug node`, host filesystem |
-| D15 | Isolated etcd restore | snapshot restore, single-node cluster, key query |
-| D16 | Bound ServiceAccount token | TokenRequest binding, invalidation after object deletion |
+## Mini-exams
 
-## Notes and troubleshooting
+| # | Directory | Title | Level | Min | Pts | Environment |
+|---|---|---|---|---|---|---|
+| ME01 | [`me01-recovery-under-pressure`](mini-exams/me01-recovery-under-pressure/) | Recovery under pressure | 4 | 60 | 100 | kubeadm-VMs |
+| ME02 | [`me02-network-and-delivery`](mini-exams/me02-network-and-delivery/) | Network and delivery | 4 | 60 | 100 | both |
 
-- **`validate.sh` fails to reach the API** — export the kubeconfig you use for the exam
-  (`export KUBECONFIG=~/.kube/config`, or `/etc/kubernetes/admin.conf` on a kubeadm node).
-- **Image pulls are slow** — `setup.sh` waits up to a few minutes. Re-run it if the first
-  pull times out.
-- **A05/A06 always fail** — your CNI probably does not implement NetworkPolicy.
-- **C03/C11 stay Pending** — the local-path provisioner could not be installed (no
-  internet). Install it manually, then re-run.
-- **C10 has no working URL** — only the CRDs are installed by setup, not a Gateway
-  controller. The validator checks the HTTPRoute configuration; run a controller (Cilium,
-  Envoy Gateway, NGINX Gateway Fabric...) if you also want real traffic.
-- **B-series broke something and you forgot to clean up** — re-run the question's
-  `cleanup.sh`; it restores the saved original files before deleting the namespace.
-- **HPA question shows `<unknown>` metrics** — metrics-server is not installed. C07 is
-  validated structurally and does not require it.
+ME01 combines a node fault, a broken scheduler, a Service without endpoints, an
+RBAC error and a storage binding problem. ME02 combines Ingress, NetworkPolicy,
+Gateway API, Helm and RBAC. The validators print a weighted score; the target is
+100/100 within the time limit.
+
+## Notes and limitations
+
+- **Cluster version:** the Vagrant lab is built on Kubernetes v1.36.7 (see the
+  parent `Vagrantfile`, `CKA_K8S_VERSION`). `architecture/11-cluster-upgrade`
+  upgrades it to **v1.37.0** and `reset.sh` deliberately does **not**
+  downgrade. Run A11 last, or rebuild the lab afterwards; A12 expects v1.36.7.
+- **Destructive exercises:** A11 upgrades packages and kubelets; A12 destroys
+  and rebuilds the cluster; A05 resets a worker; node-level exercises stop
+  kubelet/containerd or edit static Pod manifests. Use a disposable lab only.
+- **NetworkPolicy on Killercoda:** the CKA/kubeadm Killercoda environment uses
+  Cilium and supports the policy exercises. On a CNI without NetworkPolicy
+  enforcement (for example Flannel), the policy validators will fail by design.
+- **External egress:** N06 uses `1.1.1.1:80` and `1.0.0.1:80` to demonstrate an
+  external `ipBlock`. Pods need outbound Internet access. Cilium does not apply
+  `ipBlock` to Pod IPs/host entities, which is why the exercise uses public
+  addresses.
+- **Gateway API:** `networking/07-gateway-route` installs the CRDs but no
+  Gateway controller, so the HTTPRoute is validated structurally. The solution
+  explains what a controller would do with the same object.
+- **Shared installers:** ingress-nginx, MetalLB, Gateway API CRDs and the
+  local-path provisioner are installed once and left in place by `reset.sh`.
+  Running many exercises on a small lab can leave several add-ons running.
+- **Images:** the labs use `nginx:1.27-alpine`, `busybox:1.36`,
+  `curlimages/curl:8.10.1`, `hashicorp/http-echo:1.0` and
+  `alpine/k8s:1.36.2`. The first run of each exercise may spend a minute or two
+  pulling images.
+- **Solutions:** each `solution.md` is in French and includes the root cause,
+  the correction and the verification commands.

@@ -5,9 +5,10 @@ qui reproduit l'environnement d'examen CKA : terminal, Firefox, VSCodium,
 clavier virtuel, prompt `candidate@base`, et une ExamUI locale (questions à
 gauche, timer 70 min, Remote Desktop noVNC à droite).
 
-Les exercices se trouvent dans [cka-practice-labs/](cka-practice-labs/) et sont
-inchangés : chaque question a son `setup.sh`, `question.md`, `validate.sh` et
-`cleanup.sh`.
+Les exercices se trouvent dans [cka-practice-labs/](cka-practice-labs/), organisés
+par domaine CKA : `troubleshooting/`, `architecture/`, `networking/` et
+`mini-exams/`. Chaque exercice a son `setup.sh`, `README.md`, `validate.sh`,
+`reset.sh` et `solution.md` (solutions en français).
 
 ## Architecture
 
@@ -101,11 +102,11 @@ scripts écrivent dans les dossiers de questions).
 Depuis le terminal du desktop :
 
 ```bash
-cd ~/cka-practice-labs/series-a/q01-contexts-csr
+cd ~/cka-practice-labs/troubleshooting/05-service-reachability
 bash setup.sh
-cat question.md
+cat README.md
 bash validate.sh
-bash cleanup.sh
+bash reset.sh
 ```
 
 L'ExamUI affiche la question et un encart « Lab helper » avec ces commandes.

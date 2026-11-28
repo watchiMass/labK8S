@@ -1,15 +1,28 @@
-/series-a/q01-contexts-csr/dev-anna.key
-/series-a/q01-contexts-csr/dev-anna.csr
-/series-a/q01-contexts-csr/dev-anna.crt
-/series-a/q01-contexts-csr/dev-anna.kubeconfig
-/series-a/q01-contexts-csr/ca.crt
-/series-b/q04-etcd-snapshot-restore/etcd-snapshot.db
-/series-b/q04-etcd-snapshot-restore/etcd-restore/
-/series-d/q15-etcd-isolated-restore/source-snapshot.db
-/series-d/q15-etcd-isolated-restore/etcd-restore/
-/series-d/q15-etcd-isolated-restore/etcd.pid
-/series-d/q15-etcd-isolated-restore/etcd.log
-/series-d/q15-etcd-isolated-restore/namespaces.txt
-/series-d/q15-etcd-isolated-restore/tools.txt
-/series-d/q16-bound-sa-token/token.txt
+# Downloaded etcd client tools
 /tools/
+
+# Per-exercise working files produced by setup.sh or by the candidate
+**/node.txt
+**/clusterip.txt
+**/nodeip.txt
+**/nodeport.txt
+**/https-nodeport.txt
+**/target-ip.txt
+**/mode.txt
+**/cert-expiration.txt
+**/before.txt
+**/pre-upgrade.txt
+**/ca.sha256
+**/*.orig
+**/pki/
+**/manifests/
+**/etcd-backup.db
+**/etcd-restore/
+**/tls.crt
+**/tls.key
+
+# Generated scaffolding (setup.sh recreates it)
+**/base/
+**/overlays/
+**/chart/
+**/operator/

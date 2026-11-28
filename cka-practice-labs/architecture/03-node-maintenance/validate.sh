@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Validates the "Worker node maintenance" exercise.
+set -o pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../../lib/common.sh"
+
+need_kubectl
+
+NS=cka-a03
+
+NODE=""
+if [[ -f "$SCRIPT_DIR/node.txt" ]]; then
+  NODE=$(cat "$SCRIPT_DIR/node.txt")
+fi
+if [[ -z "$NODE" ]]; then
+  fail "node.txt is missing; run setup.sh first"
+  summary
+fi
+
+info "Validating the maintenance state of worker $NODE..."
+
+unschedulable=$(kubectl get node "$NODE" \
+  -o jsonpath='{.spec.unschedulable}' 2>/dev/null || true)
+check_eq "Node $NODE is cordoned (unschedulable=true)" "$unschedulable" "true"
+
+pods_on_node=$(kubectl -n "$NS" get pods \
+  --field-selector "spec.nodeName=$NODE" --no-headers 2>/dev/null \
+  | wc -l | tr -d ' ')
+check_eq "No $NS Pods remain on $NODE" "$pods_on_node" "0"
+
+web_on_node=$(kubectl -n "$NS" get pods -l app=web \
+  --field-selector "spec.nodeName=$NODE" --no-headers 2>/dev/null \
+  | wc -l | tr -d ' ')
+check_eq "No web Pods run on $NODE" "$web_on_node" "0"
+
+replicas=$(kubectl -n "$NS" get deployment web \
+  -o jsonpath='{.spec.replicas}' 2>/dev/null || true)
+check_eq "Deployment web still requests 4 replicas" "$replicas" "4"
+
+ready_replicas=$(kubectl -n "$NS" get deployment web \
+  -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)
+check_eq "Deployment web still has 4 ready replicas" "$ready_replicas" "4"
+
+image=$(kubectl -n "$NS" get deployment web \
+  -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || true)
+check_eq "Deployment web still runs nginx:1.27-alpine" "$image" "nginx:1.27-alpine"
+
+other_nodes_pods=$(kubectl -n "$NS" get pods -l app=web \
+  -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' 2>/dev/null \
+  | awk -v n="$NODE" 'NF && $0 != n {count++} END {print count + 0}')
+check_eq "All web Pods run on other nodes" "$other_nodes_pods" "4"
+
+summary
