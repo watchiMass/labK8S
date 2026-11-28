@@ -1,44 +1,44 @@
 # Solution — Control-plane outage
 
-> À lire après avoir tenté l'exercice.
+> Read this after attempting the exercise.
 
-## Symptôme
+## Symptom
 
-Toute commande `kubectl` échoue immédiatement :
+Every `kubectl` command fails immediately:
 
 ```text
 The connection to the server 192.168.56.10:6443 was refused - did you specify the right host or port?
 ```
 
-Le cluster n'est pas perdu : c'est l'API server qui ne démarre plus. Comme
-`kubectl` passe par cette API, il faut d'abord regarder le nœud et le kubelet,
-pas le cluster.
+The cluster is not lost: it is the API server that no longer starts. Since
+`kubectl` goes through this API, you must first look at the node and the kubelet,
+not the cluster.
 
-## Diagnostic
+## Diagnosis
 
-### 1. Le kubelet et les conteneurs statiques
+### 1. The kubelet and the static containers
 
-Sur le nœud control-plane, `kubectl` est inutilisable ; on inspecte donc
-directement le runtime de conteneurs :
+On the control-plane node, `kubectl` is unusable; we therefore inspect
+the container runtime directly:
 
 ```bash
 sudo crictl ps -a | grep -E 'kube-apiserver|etcd'
 ```
 
-On voit un conteneur `kube-apiserver` en état `Exited` (ou qui redémarre en
-boucle) alors que `etcd` tourne. Les logs du conteneur donnent la cause :
+We see a `kube-apiserver` container in `Exited` state (or restarting in
+a loop) while `etcd` is running. The container logs give the cause:
 
 ```bash
 sudo crictl logs <kube-apiserver-container-id>
 ```
 
-ou, côté kubelet :
+or, on the kubelet side:
 
 ```bash
 sudo journalctl -u kubelet -n 200 --no-pager | grep -i apiserver
 ```
 
-Les logs contiennent une erreur du type :
+The logs contain an error such as:
 
 ```text
 {"level":"fatal","msg":"failed to create listener: ..."}
@@ -46,32 +46,32 @@ Les logs contiennent une erreur du type :
 {"level":"fatal","msg":"... couldn't connect to etcd ..."}
 ```
 
-L'API server tente de joindre etcd sur `127.0.0.1:2378`, alors qu'etcd écoute
-sur `2379`.
+The API server tries to reach etcd on `127.0.0.1:2378`, whereas etcd listens
+on `2379`.
 
-### 2. Le manifeste statique
+### 2. The static manifest
 
-Le Pod `kube-apiserver` n'est pas géré par un Deployment : c'est un **static
-Pod** lu par le kubelet dans `/etc/kubernetes/manifests`. On inspecte donc le
-fichier :
+The `kube-apiserver` Pod is not managed by a Deployment: it is a **static
+Pod** read by the kubelet in `/etc/kubernetes/manifests`. We therefore inspect the
+file:
 
 ```bash
 sudo grep -n -- '--etcd-servers' /etc/kubernetes/manifests/kube-apiserver.yaml
 ```
 
-Résultat :
+Result:
 
 ```text
 - --etcd-servers=https://127.0.0.1:2378
 ```
 
-Le port a été remplacé par `2378` ; etcd n'écoute pas sur ce port, donc
-l'apiserver ne peut pas démarrer. C'est l'unique panne : le binaire, les
-certificats et etcd sont sains.
+The port has been replaced by `2378`; etcd does not listen on this port, so
+the apiserver cannot start. This is the only fault: the binary, the
+certificates and etcd are healthy.
 
-## Correction
+## Fix
 
-Corriger le drapeau dans le manifeste statique :
+Correct the flag in the static manifest:
 
 ```bash
 sudo sed -i \
@@ -79,34 +79,34 @@ sudo sed -i \
   /etc/kubernetes/manifests/kube-apiserver.yaml
 ```
 
-Ou en éditant le fichier :
+Or by editing the file:
 
 ```bash
 sudo vi /etc/kubernetes/manifests/kube-apiserver.yaml
-# remplacer 2378 par 2379
+# replace 2378 with 2379
 ```
 
-Aucun `kubectl apply` ni redémarrage manuel n'est nécessaire : le kubelet
-surveille le répertoire des manifestes. Dès que le fichier change, il recrée le
-conteneur `kube-apiserver` avec le bon argument. On peut suivre le
-redémarrage avec :
+No `kubectl apply` or manual restart is needed: the kubelet
+watches the manifests directory. As soon as the file changes, it recreates the
+`kube-apiserver` container with the correct argument. You can follow the
+restart with:
 
 ```bash
 sudo crictl ps -a | grep kube-apiserver
 sudo journalctl -u kubelet -f
 ```
 
-Une sauvegarde du manifeste d'origine a été déposée par `setup.sh` dans le
-répertoire de l'exercice (`kube-apiserver.yaml.orig`). La restaurer produit le
-même résultat :
+A backup of the original manifest was placed by `setup.sh` in the
+exercise directory (`kube-apiserver.yaml.orig`). Restoring it produces the
+same result:
 
 ```bash
 sudo cp kube-apiserver.yaml.orig /etc/kubernetes/manifests/kube-apiserver.yaml
 ```
 
-mais l'intérêt de l'exercice est d'identifier et de corriger le drapeau fautif.
+but the point of the exercise is to identify and fix the faulty flag.
 
-## Vérification
+## Verification
 
 ```bash
 kubectl get --raw=/readyz
@@ -117,28 +117,28 @@ kubectl -n cka-t07 get configmap baseline -o jsonpath='{.data.state}'; echo
 kubectl -n cka-t07 get deployment,pods
 ```
 
-Attendu :
+Expected:
 
-- `/readyz` répond `ok` ;
-- les static Pods `kube-apiserver-<node>` et `etcd-<node>` sont `Running` et
-  `1/1 Ready` ;
-- la ConfigMap `baseline` vaut toujours `state=before-outage` ;
-- le Deployment `probe` est `1/1` et son Pod est `Running`.
+- `/readyz` responds `ok`;
+- the static Pods `kube-apiserver-<node>` and `etcd-<node>` are `Running` and
+  `1/1 Ready`;
+- the `baseline` ConfigMap still equals `state=before-outage`;
+- the `probe` Deployment is `1/1` and its Pod is `Running`.
 
-Aucune donnée n'a été perdue car etcd n'a jamais été arrêté : c'est seulement
-l'apiserver qui ne savait plus s'y connecter.
+No data was lost because etcd was never stopped: it is only
+the apiserver that could no longer connect to it.
 
-## Pourquoi c'est réaliste
+## Why this is realistic
 
-- Un static Pod est créé par le kubelet à partir d'un fichier de
-  `/etc/kubernetes/manifests`. Si l'argument `--etcd-servers` est faux,
-  l'apiserver redémarre en boucle et l'API disparaît, alors que le nœud reste
-  `Ready` et qu'etcd continue de servir les données.
-- La panne est « totale » du point de vue de l'utilisateur (`kubectl` ne
-  répond plus), mais elle est locale et réversible. C'est un scénario classique
-  de mauvais paramétrage d'un composant du control-plane.
-- `kubeadm reset` serait une très mauvaise réaction : il arrête les composants,
-  supprime les configurations et peut détruire les données etcd et les
-  certificats. Corriger le manifeste est suffisant et non destructif.
-- `sudo systemctl restart kubelet` n'est pas nécessaire ici : le kubelet détecte
-  seul la modification du manifeste et recrée le conteneur statique.
+- A static Pod is created by the kubelet from a file in
+  `/etc/kubernetes/manifests`. If the `--etcd-servers` argument is wrong,
+  the apiserver restarts in a loop and the API disappears, while the node remains
+  `Ready` and etcd continues to serve the data.
+- The outage is "total" from the user's point of view (`kubectl` no
+  longer responds), but it is local and reversible. It is a classic scenario
+  of misconfiguring a control-plane component.
+- `kubeadm reset` would be a very bad reaction: it stops the components,
+  deletes the configurations and can destroy the etcd data and the
+  certificates. Fixing the manifest is sufficient and non-destructive.
+- `sudo systemctl restart kubelet` is not necessary here: the kubelet detects
+  the manifest change on its own and recreates the static container.

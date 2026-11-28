@@ -1,23 +1,24 @@
 # Solution — Proxy path
 
-> À lire après avoir tenté l'exercice.
+> Read this after attempting the exercise.
 
-## Symptôme
+## Symptom
 
-Il n'y a pas de panne : le Service `web` répond correctement, mais
-`kube-proxy` utilise le proxier **iptables**. L'objectif est de basculer vers
-le proxier **IPVS** sans interrompre l'accès au Service existant.
+There is no outage: the `web` Service responds correctly, but
+`kube-proxy` uses the **iptables** proxier. The goal is to switch to
+the **IPVS** proxier without interrupting access to the existing Service.
 
 ```bash
 kubectl -n kube-system get configmap kube-proxy \
   -o jsonpath='{.data.mode}{"\n"}'
 ```
 
-Affiche `iptables` (ou rien, ce qui revient au mode iptables par défaut).
+It prints `iptables` (or nothing, which falls back to the default iptables
+mode).
 
-## Diagnostic
+## Diagnosis
 
-### 1. État actuel de kube-proxy
+### 1. Current state of kube-proxy
 
 ```bash
 kubectl -n kube-system get configmap kube-proxy -o yaml
@@ -26,26 +27,26 @@ kubectl -n kube-system get pods -l k8s-app=kube-proxy -o wide
 kubectl get nodes -o wide
 ```
 
-Le ConfigMap contient `mode` ; le DaemonSet doit avoir un Pod par nœud, tous
+The ConfigMap contains `mode`; the DaemonSet must have one Pod per node, all
 `Ready`.
 
-### 2. Modules noyau disponibles
+### 2. Available kernel modules
 
 ```bash
 lsmod | grep -E '^ip_vs'
 lsmod | grep nf_conntrack
 ```
 
-Le proxier IPVS a besoin de `ip_vs` et des ordonnanceurs (`ip_vs_rr`,
-`ip_vs_wrr`, `ip_vs_sh`), ainsi que de `nf_conntrack`. Sur un nœud où ces
-modules ne sont pas chargés, kube-proxy en mode IPVS échoue au démarrage ou
-reste bloqué en `CrashLoopBackOff`.
+The IPVS proxier needs `ip_vs` and the schedulers (`ip_vs_rr`,
+`ip_vs_wrr`, `ip_vs_sh`), as well as `nf_conntrack`. On a node where these
+modules are not loaded, kube-proxy in IPVS mode fails to start or
+stays stuck in `CrashLoopBackOff`.
 
-## Correction
+## Fix
 
-### 1. Charger les modules sur chaque nœud (avant le redémarrage)
+### 1. Load the modules on each node (before the restart)
 
-Sur chaque nœud — localement sur le control plane, via `ssh` sur les workers :
+On each node — locally on the control plane, via `ssh` on the workers:
 
 ```bash
 sudo modprobe ip_vs
@@ -55,7 +56,7 @@ sudo modprobe ip_vs_sh
 sudo modprobe nf_conntrack
 ```
 
-Rendre le chargement persistant au reboot :
+Make the loading persistent across reboots:
 
 ```bash
 cat <<'EOF' | sudo tee /etc/modules-load.d/kube-proxy-ipvs.conf
@@ -67,19 +68,19 @@ nf_conntrack
 EOF
 ```
 
-Contrôle immédiat :
+Immediate check:
 
 ```bash
 lsmod | grep -E '^ip_vs'
 ```
 
-### 2. Passer le ConfigMap en mode ipvs
+### 2. Switch the ConfigMap to ipvs mode
 
 ```bash
 kubectl -n kube-system edit configmap kube-proxy
 ```
 
-Modifier la clé `mode` dans `data` :
+Modify the `mode` key in `data`:
 
 ```yaml
 data:
@@ -88,67 +89,66 @@ data:
   mode: "ipvs"
 ```
 
-Ou, sans éditeur :
+Or, without an editor:
 
 ```bash
 kubectl -n kube-system patch configmap kube-proxy --type merge \
   -p '{"data":{"mode":"ipvs"}}'
 ```
 
-### 3. Redémarrer le DaemonSet
+### 3. Restart the DaemonSet
 
-Le ConfigMap est monté dans les Pods `kube-proxy` : il faut recréer les Pods
-pour que le nouveau mode soit lu.
+The ConfigMap is mounted into the `kube-proxy` Pods: the Pods must be recreated
+so that the new mode is read.
 
 ```bash
 kubectl -n kube-system rollout restart daemonset/kube-proxy
 kubectl -n kube-system rollout status daemonset/kube-proxy --timeout=180s
 ```
 
-### 4. Tracer le résultat
+### 4. Record the result
 
 ```bash
 printf 'ipvs\n' > mode.txt
 ```
 
-## Vérification
+## Verification
 
 ```bash
-# Mode effectif
+# Effective mode
 kubectl -n kube-system get configmap kube-proxy \
   -o jsonpath='{.data.mode}{"\n"}'
 
-# Tous les Pods kube-proxy Ready
+# All kube-proxy Pods Ready
 kubectl -n kube-system get daemonset kube-proxy
 kubectl -n kube-system get pods -l k8s-app=kube-proxy -o wide
 
-# Les logs doivent mentionner le proxier IPVS
+# The logs must mention the IPVS proxier
 kubectl -n kube-system logs daemonset/kube-proxy | grep -i 'ipvs'
 
-# Le Service reste joignable
+# The Service remains reachable
 kubectl -n cka-n09 exec client -- \
   wget -q -O - -T 5 http://web.cka-n09.svc.cluster.local/
 ```
 
-Avec `ipvsadm` installé sur un nœud, on peut aussi voir les Services IPVS :
+With `ipvsadm` installed on a node, you can also see the IPVS Services:
 
 ```bash
 sudo ipvsadm -Ln
 ```
 
-kube-proxy crée une interface factice `kube-ipvs0` portant les adresses
-ClusterIP, et `ipvsadm` liste les destinations vers les Pods.
+kube-proxy creates a dummy interface `kube-ipvs0` carrying the
+ClusterIP addresses, and `ipvsadm` lists the destinations to the Pods.
 
-## Pourquoi c'est réaliste
+## Why this is realistic
 
-- **iptables** évalue une chaîne de règles linéaire par connexion ; le coût
-  augmente avec le nombre de Services et d'endpoints. **IPVS** utilise des
-  tables de hachage et un ordonnanceur noyau, ce qui passe mieux à l'échelle.
-- IPVS est implémenté dans le noyau : sans `ip_vs` et les ordonnanceurs
-  (`rr`, `wrr`, `sh`), kube-proxy ne peut pas fonctionner en ce mode. Charger
-  les modules **avant** le redémarrage évite une indisponibilité du plan de
-  données.
-- Le mode est lu par kube-proxy au démarrage depuis le ConfigMap ; un simple
-  `rollout restart` recrée les Pods et applique la configuration.
-- Vérifier le Service depuis un Pod prouve que la bascule n'a pas cassé la
-  résolution et l'acheminement existants.
+- **iptables** evaluates a linear rule chain per connection; the cost
+  grows with the number of Services and endpoints. **IPVS** uses hash
+  tables and a kernel scheduler, which scales better.
+- IPVS is implemented in the kernel: without `ip_vs` and the schedulers
+  (`rr`, `wrr`, `sh`), kube-proxy cannot work in this mode. Loading
+  the modules **before** the restart avoids a data plane outage.
+- The mode is read by kube-proxy at startup from the ConfigMap; a simple
+  `rollout restart` recreates the Pods and applies the configuration.
+- Verifying the Service from a Pod proves that the switch did not break
+  existing resolution and forwarding.

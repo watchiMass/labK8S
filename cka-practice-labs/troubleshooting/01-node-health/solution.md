@@ -1,17 +1,17 @@
 # Solution — Worker node recovery
 
-> À lire après avoir tenté l'exercice.
+> Read this after attempting the exercise.
 
-## Symptôme
+## Symptom
 
-Le worker enregistré dans `node.txt` n'est plus `Ready`. La condition `Ready`
-du nœud est `False` (ou `Unknown`) et le Pod `probe` du namespace `cka-t01`,
-pourtant épinglé à ce worker, reste `Pending`. Les autres nœuds et le plan de
-contrôle fonctionnent : l'API Kubernetes répond normalement.
+The worker registered in `node.txt` is no longer `Ready`. The node's `Ready`
+condition is `False` (or `Unknown`) and the `probe` Pod in the `cka-t01`
+namespace, even though it is pinned to this worker, remains `Pending`. The other
+nodes and the control plane are working: the Kubernetes API responds normally.
 
-## Diagnostic
+## Diagnosis
 
-### 1. Identifier le nœud affecté
+### 1. Identify the affected node
 
 ```bash
 NODE=$(cat node.txt)
@@ -19,15 +19,15 @@ kubectl get nodes -o wide
 kubectl describe node "$NODE"
 ```
 
-La sortie de `describe node` doit être lue en priorité :
+The output of `describe node` should be read first:
 
-- section `Conditions` : `Ready False`, avec par exemple
-  `KubeletNotReady` ou `NodeStatusUnknown` ;
-- section `Taints` : le contrôleur de nœud ajoute
-  `node.kubernetes.io/not-ready:NoSchedule` tant que le nœud n'est pas sain,
-  ce qui empêche la planification de nouveaux Pods.
+- `Conditions` section: `Ready False`, with for example
+  `KubeletNotReady` or `NodeStatusUnknown`;
+- `Taints` section: the node controller adds
+  `node.kubernetes.io/not-ready:NoSchedule` as long as the node is not healthy,
+  which prevents new Pods from being scheduled.
 
-### 2. Inspecter le service kubelet sur le worker
+### 2. Inspect the kubelet service on the worker
 
 ```bash
 ssh "$NODE" 'systemctl status kubelet --no-pager'
@@ -35,92 +35,92 @@ ssh "$NODE" 'systemctl is-active kubelet; systemctl is-enabled kubelet'
 ssh "$NODE" 'sudo journalctl -u kubelet --no-pager -n 80'
 ```
 
-On observe :
+We observe:
 
-- `Active: inactive (dead)` : le service kubelet est arrêté ;
-- `is-enabled` renvoie `disabled` : le service ne démarrera pas au prochain
-  boot ;
-- le journal s'arrête à l'arrêt du service, sans erreur de certificat, de
-  configuration ni de connexion à l'API.
+- `Active: inactive (dead)`: the kubelet service is stopped;
+- `is-enabled` returns `disabled`: the service will not start on the next
+  boot;
+- the journal stops at the service shutdown, with no certificate,
+  configuration or API connection error.
 
-La cause est donc un **service kubelet arrêté et désactivé**, pas un problème
-d'identité du nœud (certificats, kubeconfig, CNI), ni un problème réseau.
+The cause is therefore a **stopped and disabled kubelet service**, not a node
+identity problem (certificates, kubeconfig, CNI), nor a network problem.
 
-### 3. Comprendre l'enchaînement
+### 3. Understand the chain of events
 
-1. kubelet arrêté : le nœud ne publie plus son statut auprès de l'API.
-2. Après le délai de grâce du contrôleur de nœud, la condition `Ready` passe à
-   `False` et le taint `node.kubernetes.io/not-ready:NoSchedule` est ajouté.
-3. Le scheduler ne place plus le Pod `probe` sur ce nœud, et le Pod reste
+1. kubelet stopped: the node no longer publishes its status to the API.
+2. After the node controller's grace period, the `Ready` condition switches to
+   `False` and the taint `node.kubernetes.io/not-ready:NoSchedule` is added.
+3. The scheduler no longer places the `probe` Pod on this node, and the Pod remains
    `Pending`.
-4. `disabled` garantit que le problème réapparaîtrait à chaque redémarrage du
-   worker, même après un `restart` manuel.
+4. `disabled` guarantees that the problem would reappear on every worker
+   reboot, even after a manual `restart`.
 
-## Correction
+## Fix
 
-Il suffit de réactiver et démarrer l'unité sur le worker :
+Simply re-enable and start the unit on the worker:
 
 ```bash
 NODE=$(cat node.txt)
 ssh "$NODE" 'sudo systemctl enable --now kubelet'
 ```
 
-- `enable` crée le lien de démarrage automatique (persistant après reboot) ;
-- `--now` démarre immédiatement le service.
+- `enable` creates the automatic startup link (persistent after reboot);
+- `--now` starts the service immediately.
 
-Contrôle immédiat :
+Immediate check:
 
 ```bash
 ssh "$NODE" 'systemctl is-active kubelet; systemctl is-enabled kubelet'
 ```
 
-Les deux commandes doivent respectivement renvoyer `active` et `enabled`.
+The two commands must respectively return `active` and `enabled`.
 
-### Pourquoi ne pas faire `kubeadm reset` puis `kubeadm join` ?
+### Why not run `kubeadm reset` then `kubeadm join`?
 
-Le nœud a conservé toute son identité : certificats dans
-`/etc/kubernetes/pki`, `kubelet.conf`, configuration CNI et état local. Un
-`kubeadm reset` supprimerait ces éléments et imposerait un nouveau join, avec
-un risque de perte de configuration et d'interruption inutile. Le problème est
-strictement un problème de cycle de vie du service.
+The node has retained its entire identity: certificates in
+`/etc/kubernetes/pki`, `kubelet.conf`, CNI configuration and local state. A
+`kubeadm reset` would delete these elements and require a new join, with
+a risk of configuration loss and unnecessary interruption. The problem is
+strictly a service lifecycle problem.
 
-### Pourquoi `enable` est-il indispensable ?
+### Why is `enable` essential?
 
-Un simple `systemctl start kubelet` remettrait le nœud `Ready` maintenant,
-mais l'unité resterait `disabled` : elle ne démarrerait pas après un reboot du
-worker. L'énoncé exige explicitement un service `enabled` au boot.
+A simple `systemctl start kubelet` would make the node `Ready` again right now,
+but the unit would remain `disabled`: it would not start after a worker
+reboot. The task explicitly requires an `enabled` service at boot.
 
-## Vérification
+## Verification
 
 ```bash
 NODE=$(cat node.txt)
 
-# Le nœud redevient Ready (peut prendre quelques dizaines de secondes)
+# The node becomes Ready again (may take a few tens of seconds)
 kubectl get node "$NODE" -w
 
-# Le Pod épinglé est planifié puis démarré sur ce worker
+# The pinned Pod is scheduled and then started on this worker
 kubectl -n cka-t01 get pod probe -o wide
 
-# Contrôle final
+# Final check
 bash validate.sh
 ```
 
-Résultat attendu :
+Expected result:
 
-- `kubelet` : `active` et `enabled` ;
-- condition `Ready` du nœud : `True` ;
-- Pod `probe` : phase `Running`, `.spec.nodeName` égal au nœud de `node.txt`.
+- `kubelet`: `active` and `enabled`;
+- node `Ready` condition: `True`;
+- `probe` Pod: phase `Running`, `.spec.nodeName` equal to the node in `node.txt`.
 
-Le taint `node.kubernetes.io/not-ready` disparaît automatiquement dès que le
-nœud redevient sain, ce qui permet au scheduler de placer le Pod en attente.
+The `node.kubernetes.io/not-ready` taint disappears automatically as soon as the
+node becomes healthy again, which allows the scheduler to place the pending Pod.
 
-## Pourquoi c'est réaliste
+## Why this is realistic
 
-- Lors d'une maintenance, un opérateur peut arrêter le kubelet pour inspecter
-  un nœud et oublier de le réactiver ; un `disable` accidentel lors d'un script
-  d'installation est également courant.
-- Le symptôme est trompeur : les Pods déjà présents peuvent rester visibles
-  (statut figé) alors que le nœud ne reçoit plus rien, et toute nouvelle
-  planification échoue silencieusement côté utilisateur.
-- La distinction entre `start` (immédiat) et `enable` (persistant) est un point
-  classique d'examen et de production.
+- During maintenance, an operator may stop the kubelet to inspect
+  a node and forget to re-enable it; an accidental `disable` during an installation
+  script is also common.
+- The symptom is misleading: existing Pods may remain visible
+  (frozen status) while the node no longer receives anything, and any new
+  scheduling fails silently from the user's perspective.
+- The distinction between `start` (immediate) and `enable` (persistent) is a classic
+  exam and production point.

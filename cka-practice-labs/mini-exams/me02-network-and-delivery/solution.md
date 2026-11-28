@@ -1,8 +1,8 @@
 # Solution — Network and delivery
 
-> À lire après avoir tenté le mini-examen.
+> Read this after attempting the mini-exam.
 
-## Tâche 1 — Ingress (20 points)
+## Task 1 — Ingress (20 points)
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -41,10 +41,10 @@ kubectl -n cka-me02-ingress exec client -- \
   curl -fsS -H 'Host: apps.example.com' "http://$NODEIP:$NODEPORT/b"
 ```
 
-Le `Host` est indispensable : sans lui, le contrôleur ne sait pas quelle règle
-appliquer. Les Services sont déjà à `app-a`/`app-b` ; ne pas les modifier.
+The `Host` is essential: without it, the controller does not know which rule
+to apply. The Services are already at `app-a`/`app-b`; do not modify them.
 
-## Tâche 2 — NetworkPolicy (25 points)
+## Task 2 — NetworkPolicy (25 points)
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -76,10 +76,10 @@ kubectl -n cka-me02-netpol exec denied -- \
   wget -qO- -T 3 http://api.cka-me02-netpol.svc.cluster.local/   # timeout
 ```
 
-Le port de la NetworkPolicy est le port du **conteneur** (`5678`), pas le port
-du Service (`80`). `default-deny` doit rester en place.
+The NetworkPolicy port is the **container** port (`5678`), not the Service
+port (`80`). `default-deny` must remain in place.
 
-## Tâche 3 — Gateway API (20 points)
+## Task 3 — Gateway API (20 points)
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -120,11 +120,11 @@ kubectl apply -f httproute.yaml
 kubectl -n cka-me02-gw get httproute split -o yaml
 ```
 
-Sans contrôleur Gateway, aucune donnée n'est programmée : le validateur
-contrôle le spec (parentRefs, hostnames, matches, poids). Un vrai contrôleur
-programmerait le même objet.
+Without a Gateway controller, no data is programmed: the validator
+checks the spec (parentRefs, hostnames, matches, weights). A real controller
+would program the same object.
 
-## Tâche 4 — Helm (15 points)
+## Task 4 — Helm (15 points)
 
 ```bash
 helm install storefront chart -n cka-me02-helm --set replicaCount=2
@@ -135,11 +135,10 @@ helm -n cka-me02-helm get values storefront
 kubectl -n cka-me02-helm get deploy storefront
 ```
 
-Le rollback crée une **révision 3** avec les valeurs de la révision 1
-(`replicaCount=2`). Le chart ne doit pas être modifié pour coder les réplicas
-en dur.
+The rollback creates a **revision 3** with the values of revision 1
+(`replicaCount=2`). The chart must not be modified to hardcode the replicas.
 
-## Tâche 5 — RBAC (20 points)
+## Task 5 — RBAC (20 points)
 
 ```bash
 kubectl -n cka-me02-rbac create role cm-reader \
@@ -152,13 +151,13 @@ kubectl auth can-i get secrets \
   --as=system:serviceaccount:cka-me02-rbac:metrics-reader -n cka-me02-rbac
 ```
 
-Attendu : `yes` pour les ConfigMaps, `no` pour les Secrets. Un RoleBinding
-suffit car le Role est namespaced ; ne pas utiliser un ClusterRole.
+Expected: `yes` for ConfigMaps, `no` for Secrets. A RoleBinding is enough
+because the Role is namespaced; do not use a ClusterRole.
 
-## Barème
+## Scoring
 
 ```bash
 bash validate.sh
 ```
 
-Le script imprime `Score: N/100` ; il faut 100/100 pour réussir.
+The script prints `Score: N/100`; you need 100/100 to pass.

@@ -1,16 +1,16 @@
 # Solution — Batch workload placement
 
-> À lire après avoir tenté l'exercice.
+> Read this after attempting the exercise.
 
-## Symptôme
+## Symptom
 
-Le Pod du Deployment `batch-worker` (namespace `cka-t02`) reste `Pending` et
-le Deployment affiche `0/1` réplica prêt. Aucun conteneur ne démarre, alors que
-l'image et le Pod lui-même ne posent pas de problème.
+The Pod of the `batch-worker` Deployment (`cka-t02` namespace) remains `Pending` and
+the Deployment shows `0/1` ready replica. No container starts, even though
+the image and the Pod itself are not a problem.
 
-## Diagnostic
+## Diagnosis
 
-### 1. Observer le Pod et ses événements
+### 1. Observe the Pod and its events
 
 ```bash
 NODE=$(cat node.txt)
@@ -18,54 +18,54 @@ kubectl -n cka-t02 get pods -o wide
 kubectl -n cka-t02 describe pod -l app=batch-worker
 ```
 
-La section `Events` contient un message du type :
+The `Events` section contains a message such as:
 
 ```text
 Warning  FailedScheduling  0/3 nodes are available:
 1 node(s) had untolerated taint {dedicated: special}, 2 node(s) didn't match Pod's node affinity/selector.
 ```
 
-Le Pod n'est donc pas rejeté par une contrainte d'attraction
-(`nodeSelector`/`nodeAffinity`) mais par une **tolérance manquante** face à un
+The Pod is therefore not rejected by an attraction constraint
+(`nodeSelector`/`nodeAffinity`) but by a **missing toleration** for a
 taint.
 
-### 2. Vérifier le taint du nœud réservé
+### 2. Check the reserved node's taint
 
 ```bash
 kubectl describe node "$NODE" | sed -n '/Taints/,/Unschedulable/p'
 ```
 
-Le nœud porte bien :
+The node indeed carries:
 
 ```text
 Taints: dedicated=special:NoSchedule
 ```
 
-Ce taint signifie : « n'accepte que les Pods qui tolèrent explicitement
-`dedicated=special:NoSchedule` ». C'est la réservation du nœud pour les charges
-batch ; elle doit rester en place.
+This taint means: "only accepts Pods that explicitly tolerate
+`dedicated=special:NoSchedule`". It is the reservation of the node for batch
+workloads; it must stay in place.
 
-### 3. Vérifier la spécification du Pod
+### 3. Check the Pod's specification
 
 ```bash
 kubectl -n cka-t02 get deployment batch-worker \
   -o jsonpath='{.spec.template.spec.tolerations}'; echo
 ```
 
-Le Deployment ne déclare aucune tolérance pour `dedicated=special` (sur un
-environnement mono-nœud, il ne déclare que la tolérance du plan de contrôle).
-Le scheduler refuse donc le placement.
+The Deployment declares no toleration for `dedicated=special` (on a
+single-node environment, it only declares the control plane toleration).
+The scheduler therefore refuses placement.
 
-## Correction
+## Fix
 
-Ajouter une tolérance au template du Pod, **sans toucher au nœud ni au taint**.
-Le plus lisible est d'éditer le Deployment :
+Add a toleration to the Pod template, **without touching the node or the taint**.
+The most readable way is to edit the Deployment:
 
 ```bash
 kubectl -n cka-t02 edit deployment batch-worker
 ```
 
-et d'ajouter sous `spec.template.spec` :
+and add under `spec.template.spec`:
 
 ```yaml
       tolerations:
@@ -75,9 +75,9 @@ et d'ajouter sous `spec.template.spec` :
           effect: NoSchedule
 ```
 
-Sur un environnement mono-nœud, le template contient déjà la tolérance du plan
-de contrôle. Il faut **conserver** cette entrée et ajouter la nouvelle, par
-exemple :
+On a single-node environment, the template already contains the control plane
+toleration. You must **keep** this entry and add the new one, for
+example:
 
 ```yaml
       tolerations:
@@ -90,9 +90,9 @@ exemple :
           effect: NoSchedule
 ```
 
-La même modification peut être appliquée sans édition interactive avec un
-patch fusion qui fournit les deux tolérances (une tolérance supplémentaire pour
-le plan de contrôle est sans effet sur un worker) :
+The same change can be applied without interactive editing with a
+merge patch that provides both tolerations (an extra toleration for
+the control plane has no effect on a worker):
 
 ```bash
 kubectl -n cka-t02 patch deployment batch-worker --type=merge -p '
@@ -110,29 +110,29 @@ spec:
 '
 ```
 
-`operator: Equal` avec `value: special` correspond exactement au taint
-`dedicated=special`. `effect: NoSchedule` doit être précisé : une tolérance sans
-`effect` couvre tous les effets, mais l'exprimer explicitement est plus clair.
+`operator: Equal` with `value: special` matches the taint
+`dedicated=special` exactly. `effect: NoSchedule` must be specified: a toleration without
+`effect` covers all effects, but stating it explicitly is clearer.
 
-### Pourquoi ne pas retirer le taint ?
+### Why not remove the taint?
 
-Le taint est la **réservation** du nœud pour les charges batch. Le retirer
-« résoudrait » le Pending en autorisant n'importe quel Pod à s'y placer, ce qui
-viole l'objectif d'exploitation et l'énoncé. Le validateur vérifie d'ailleurs
-que le taint est toujours présent.
+The taint is the node's **reservation** for batch workloads. Removing it
+"would solve" the Pending by allowing any Pod to be placed there, which
+violates the operational objective and the task statement. The validator also checks
+that the taint is still present.
 
-### Taint, tolérance, nodeSelector : qui fait quoi ?
+### Taint, toleration, nodeSelector: who does what?
 
-- `nodeSelector`/`nodeAffinity` **attirent** un Pod vers certains nœuds.
-- Un taint **repousse** les Pods d'un nœud.
-- Une tolérance **autorise** un Pod à ignorer un taint donné ; elle ne force
-  pas le placement sur ce nœud.
+- `nodeSelector`/`nodeAffinity` **attract** a Pod to certain nodes.
+- A taint **repels** Pods from a node.
+- A toleration **allows** a Pod to ignore a given taint; it does not force
+  placement on that node.
 
-Ici, le nœud est réservé par un taint ; il suffit donc d'autoriser le Pod à le
-tolérer. Aucun `nodeName` n'est nécessaire : forcer le nom du nœud contourne le
-scheduler et masquerait le vrai mécanisme.
+Here, the node is reserved by a taint; it is therefore enough to allow the Pod to
+tolerate it. No `nodeName` is needed: forcing the node name bypasses the
+scheduler and would hide the real mechanism.
 
-## Vérification
+## Verification
 
 ```bash
 kubectl -n cka-t02 get pods -o wide
@@ -141,20 +141,20 @@ kubectl -n cka-t02 describe pod -l app=batch-worker | tail -n 20
 bash validate.sh
 ```
 
-Résultat attendu :
+Expected result:
 
-- le Pod est `Running` avec `NODE` dans la colonne `NODE` ;
-- `1/1` réplica prêt ;
-- `describe node "$NODE"` montre toujours `dedicated=special:NoSchedule` ;
-- les événements de scheduling ne mentionnent plus de taint non toléré.
+- the Pod is `Running` with `NODE` in the `NODE` column;
+- `1/1` ready replica;
+- `describe node "$NODE"` still shows `dedicated=special:NoSchedule`;
+- the scheduling events no longer mention an untolerated taint.
 
-## Pourquoi c'est réaliste
+## Why this is realistic
 
-- Réserver des nœuds à une classe de charge (batch, GPU, base de données) via
-  des taints est une pratique courante ; oublier la tolérance côté workload
-  produit exactement ce `Pending`.
-- Le message d'événement est la source d'information la plus fiable : il
-  distingue immédiatement une contrainte d'affinité d'un taint non toléré.
-- Retirer le taint est le réflexe dangereux : il rétablit le scheduling au prix
-  de la garantie d'isolation. L'examen vérifie que le candidat corrige le
-  workload, pas l'infrastructure.
+- Reserving nodes for a class of workload (batch, GPU, database) via
+  taints is a common practice; forgetting the toleration on the workload
+  side produces exactly this `Pending`.
+- The event message is the most reliable source of information: it
+  immediately distinguishes an affinity constraint from an untolerated taint.
+- Removing the taint is the dangerous reflex: it restores scheduling at the cost
+  of the isolation guarantee. The exam checks that the candidate fixes the
+  workload, not the infrastructure.

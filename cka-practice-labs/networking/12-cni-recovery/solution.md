@@ -1,16 +1,16 @@
 # Solution — CNI recovery
 
-> À lire après avoir tenté l'exercice.
+> Read this after attempting the exercise.
 
-## Symptôme
+## Symptom
 
-Les Pods `probe` restent en `ContainerCreating`/`Pending` : ils n'obtiennent
-pas d'adresse IP et ne peuvent pas démarrer. Le cluster et l'API répondent,
-mais le réseau des Pods est absent. Les DaemonSets `cilium` et `cilium-envoy`
-ainsi que la ConfigMap `cilium-config` ont été supprimés ; il ne reste que
-l'opérateur Cilium et les CRDs.
+The `probe` Pods stay in `ContainerCreating`/`Pending`: they do not get
+an IP address and cannot start. The cluster and the API respond,
+but the Pod network is missing. The `cilium` and `cilium-envoy` DaemonSets
+as well as the `cilium-config` ConfigMap have been deleted; only the
+Cilium operator and the CRDs remain.
 
-## Diagnostic
+## Diagnosis
 
 ```bash
 kubectl get nodes
@@ -21,27 +21,27 @@ kubectl -n kube-system get cm cilium-config
 cilium status
 ```
 
-- Les nœuds restent `Ready` (le kubelet fonctionne), mais les nouveaux Pods
-  n'ont pas d'IP : c'est l'IPAM du CNI qui manque.
-- Le DaemonSet `cilium` n'existe plus : aucun agent ne programme le réseau
-  eBPF sur les nœuds.
-- Les Pods déjà créés avant l'incident gardent leur réseau ; les nouveaux
-  échouent, ce qui est typique d'un CNI absent.
+- The nodes stay `Ready` (kubelet works), but new Pods
+  have no IP: this is the CNI's IPAM that is missing.
+- The `cilium` DaemonSet no longer exists: no agent programs the eBPF
+  network on the nodes.
+- Pods already created before the incident keep their network; new ones
+  fail, which is typical of a missing CNI.
 
-## Correction
+## Fix
 
-Le chart et l'opérateur Cilium sont toujours installés. `cilium install`
-échoue avec `release name check failed: cannot reuse a name that is still in
-use` ; il faut utiliser `cilium upgrade`, ou `cilium install` uniquement après
-avoir supprimé complètement le release.
+The Cilium chart and operator are still installed. `cilium install`
+fails with `release name check failed: cannot reuse a name that is still in
+use`; you must use `cilium upgrade`, or `cilium install` only after
+completely deleting the release.
 
 ```bash
 cilium upgrade --set ipam.mode=kubernetes
 ```
 
-Les agents ont besoin de démarrer sur des nœuds qui peuvent encore être
-`NotReady` pendant l'amorçage du CNI. Ajouter une tolérance large aux
-DaemonSets Cilium :
+The agents need to start on nodes that may still be
+`NotReady` while the CNI bootstraps. Add a broad toleration to the Cilium
+DaemonSets:
 
 ```bash
 for ds in cilium cilium-envoy; do
@@ -51,14 +51,14 @@ for ds in cilium cilium-envoy; do
 done
 ```
 
-Attendre que les agents soient prêts :
+Wait for the agents to be ready:
 
 ```bash
 kubectl -n kube-system rollout status daemonset/cilium --timeout=300s
 kubectl -n cka-n12 rollout status deployment/probe --timeout=300s
 ```
 
-## Vérification
+## Verification
 
 ```bash
 kubectl -n kube-system get ds cilium
@@ -67,20 +67,20 @@ kubectl -n cka-n12 exec deploy/probe -- \
   nslookup kubernetes.default.svc.cluster.local
 ```
 
-Le DaemonSet doit être `3/3`, les deux Pods `probe` doivent avoir une IP et
-être `Running`, et le DNS cluster doit répondre. Le validateur vérifie aussi
-que les deux Pods sont sur des nœuds différents et se joignent.
+The DaemonSet must be `3/3`, both `probe` Pods must have an IP and
+be `Running`, and cluster DNS must respond. The validator also checks
+that the two Pods are on different nodes and can reach each other.
 
-## Pourquoi c'est réaliste
+## Why this is realistic
 
-- **Un CNI n'est pas qu'un DaemonSet** : Cilium combine un agent par nœud, un
-  opérateur, des CRDs et une ConfigMap. Supprimer les agents et la configuration
-  casse l'IPAM et la programmation réseau sans arrêter l'API server.
-- **Les Pods existants survivent** : leurs interfaces et leurs règles sont
-  déjà en place ; seulement les nouveaux Pods échouent. C'est un piège classique
-  en production (le cluster « semble » fonctionner).
-- **`cilium install` n'est pas idempotent** quand le release existe encore :
-  `cilium upgrade` est la commande correcte pour réappliquer le chart.
-- **Tolérance d'amorçage** : pendant que les nœuds sont `NotReady`, les agents
-  Cilium doivent pouvoir se programmer malgré les taints, sinon le CNI ne
-  démarre jamais (œuf et poule).
+- **A CNI is not just a DaemonSet**: Cilium combines an agent per node, an
+  operator, CRDs, and a ConfigMap. Deleting the agents and the configuration
+  breaks IPAM and network programming without stopping the API server.
+- **Existing Pods survive**: their interfaces and rules are
+  already in place; only new Pods fail. This is a classic pitfall
+  in production (the cluster "seems" to work).
+- **`cilium install` is not idempotent** when the release still exists:
+  `cilium upgrade` is the correct command to reapply the chart.
+- **Bootstrap toleration**: while the nodes are `NotReady`, the Cilium
+  agents must be able to schedule themselves despite the taints, otherwise the
+  CNI never starts (chicken and egg).

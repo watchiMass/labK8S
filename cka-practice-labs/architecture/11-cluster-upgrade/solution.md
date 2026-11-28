@@ -1,22 +1,22 @@
 # Solution — Cluster upgrade
 
-> À lire après avoir tenté l'exercice.
+> Read this after attempting the exercise.
 
-## Symptôme
+## Symptom
 
-Il n'y a pas d'incident : le cluster est sain en v1.36.x. L'objectif est une
-montée de version planifiée vers v1.37.0. Le fichier `before.txt` contient la
-version de départ ; il ne doit pas être confondu avec l'état final attendu.
+There is no incident: the cluster is healthy in v1.36.x. The objective is a
+planned version upgrade to v1.37.0. The file `before.txt` contains the
+starting version; it must not be confused with the expected final state.
 
 ```bash
-cat before.txt          # par exemple v1.36.7
-kubectl get nodes       # tous Ready
+cat before.txt          # for example v1.36.7
+kubectl get nodes       # all Ready
 kubeadm version -o short
 ```
 
-## Diagnostic
+## Diagnosis
 
-Avant de commencer, on vérifie l'état du cluster et des paquets :
+Before starting, we check the state of the cluster and the packages:
 
 ```bash
 kubectl get nodes -o wide
@@ -25,24 +25,24 @@ kubeadm version -o short
 apt-cache policy kubeadm kubelet kubectl
 ```
 
-Points importants :
+Important points:
 
-- le dépôt Kubernetes est dans
-  `/etc/apt/sources.list.d/kubernetes.list` et pointe encore sur `v1.36` ;
-- les paquets `kubeadm`, `kubelet` et `kubectl` sont **holdés**
-  (`apt-mark hold`), ce qui empêche `apt-get install` de les mettre à jour ;
-- la version cible est fournie par le dépôt officiel v1.37 de `pkgs.k8s.io`.
+- the Kubernetes repository is at
+  `/etc/apt/sources.list.d/kubernetes.list` and still points to `v1.36`;
+- the packages `kubeadm`, `kubelet` and `kubectl` are **held**
+  (`apt-mark hold`), which prevents `apt-get install` from updating them;
+- the target version is provided by the official v1.37 repository of `pkgs.k8s.io`.
 
-## Correction
+## Fix
 
-La montée de version se fait **toujours control plane d'abord**, puis les
-workers un par un. La politique de version de Kubernetes impose que le kubelet
-ne soit pas plus récent que l'API server, et `kubeadm` ne gère qu'un écart d'une
-version mineure.
+The upgrade is **always control plane first**, then the
+workers one by one. Kubernetes' version policy requires that the kubelet
+not be newer than the API server, and `kubeadm` only handles a gap of one
+minor version.
 
 ### 1. Control plane
 
-Modifier le dépôt puis mettre à jour l'index :
+Modify the repository then update the index:
 
 ```bash
 sudo sed -i 's#v1\.36#v1.37#' /etc/apt/sources.list.d/kubernetes.list
@@ -50,7 +50,7 @@ cat /etc/apt/sources.list.d/kubernetes.list
 sudo apt-get update
 ```
 
-Débloquer les paquets tenus, puis installer le `kubeadm` cible :
+Unhold the held packages, then install the target `kubeadm`:
 
 ```bash
 sudo apt-mark unhold kubeadm
@@ -58,15 +58,15 @@ sudo apt-get install -y kubeadm=1.37.0-*
 kubeadm version -o short
 ```
 
-Vérifier le plan de montée de version et l'appliquer :
+Check the upgrade plan and apply it:
 
 ```bash
 sudo kubeadm upgrade plan
 sudo kubeadm upgrade apply v1.37.0
 ```
 
-Installer le `kubelet` et le `kubectl` correspondants, puis redémarrer le
-kubelet :
+Install the matching `kubelet` and `kubectl`, then restart the
+kubelet:
 
 ```bash
 sudo apt-mark unhold kubelet kubectl
@@ -76,22 +76,22 @@ sudo systemctl restart kubelet
 sudo apt-mark hold kubeadm kubelet kubectl
 ```
 
-Le `hold` final n'est pas obligatoire pour l'exercice, mais c'est la bonne
-pratique : il évite qu'une mise à jour non planifiée ne casse le cluster.
+The final `hold` is not mandatory for the exercise, but it is good
+practice: it prevents an unplanned update from breaking the cluster.
 
 ### 2. Workers
 
-Pour **chaque** worker, depuis le control plane :
+For **each** worker, from the control plane:
 
 ```bash
-# lister les workers, puis choisir l'un d'eux
+# list the workers, then choose one of them
 kubectl get nodes -l '!node-role.kubernetes.io/control-plane'
-NODE="<nom-du-worker>"
+NODE="<worker-name>"
 
 kubectl drain "$NODE" --ignore-daemonsets --delete-emptydir-data
 ```
 
-Puis, sur le worker :
+Then, on the worker:
 
 ```bash
 ssh "$NODE"
@@ -110,27 +110,27 @@ sudo systemctl restart kubelet
 sudo apt-mark hold kubeadm kubelet kubectl
 ```
 
-Enfin, uncordonner le worker depuis le control plane :
+Finally, uncordon the worker from the control plane:
 
 ```bash
 kubectl uncordon "$NODE"
 ```
 
-Remarques :
+Notes:
 
-- `kubectl drain --ignore-daemonsets` est indispensable car Cilium et
-  `kube-proxy` sont des DaemonSets : leurs Pods sont ignorés lors de
-  l'éviction, et ils redémarrent automatiquement avec le nouveau kubelet.
-- `--delete-emptydir-data` autorise l'éviction des Pods qui utilisent des
-  volumes `emptyDir`.
-- `kubeadm upgrade node` sur un worker ne fait pas `apply` : il met à jour la
-  configuration locale du nœud (kubelet, kube-proxy) pour la nouvelle version.
-- Ne pas oublier `apt-mark unhold` avant chaque installation : sans cela,
-  `apt-get install kubelet=1.37.0-*` refuse de modifier le paquet tenu.
-- Ne pas lancer d'`apt-get upgrade` global et ne pas réinstaller Cilium : seuls
-  les paquets Kubernetes (`kubeadm`, `kubelet`, `kubectl`) sont concernés.
+- `kubectl drain --ignore-daemonsets` is essential because Cilium and
+  `kube-proxy` are DaemonSets: their Pods are ignored during
+  eviction, and they restart automatically with the new kubelet.
+- `--delete-emptydir-data` allows evicting Pods that use
+  `emptyDir` volumes.
+- `kubeadm upgrade node` on a worker does not do `apply`: it updates the
+  local node configuration (kubelet, kube-proxy) for the new version.
+- Do not forget `apt-mark unhold` before each installation: without it,
+  `apt-get install kubelet=1.37.0-*` refuses to modify the held package.
+- Do not run a global `apt-get upgrade` and do not reinstall Cilium: only
+  the Kubernetes packages (`kubeadm`, `kubelet`, `kubectl`) are concerned.
 
-## Vérification
+## Verification
 
 ```bash
 kubectl get nodes -o wide
@@ -143,32 +143,33 @@ kubectl -n kube-system get daemonset kube-proxy
 kubectl -n kube-system get pods
 ```
 
-Attendu :
+Expected:
 
-- les trois nœuds sont `Ready` et affichent `v1.37.0` ;
-- `kubeadm version -o short` renvoie `v1.37.0` ;
-- CoreDNS, Cilium et `kube-proxy` sont entièrement `Ready` ;
-- aucun nœud n'est resté cordonné (`kubectl get nodes` ne montre pas
+- the three nodes are `Ready` and show `v1.37.0`;
+- `kubeadm version -o short` returns `v1.37.0`;
+- CoreDNS, Cilium and `kube-proxy` are fully `Ready`;
+- no node is left cordoned (`kubectl get nodes` does not show
   `SchedulingDisabled`).
 
-Si un worker ne redevient pas `Ready`, consulter
-`sudo journalctl -u kubelet -n 200` sur ce worker : le kubelet n'a peut-être
-pas été installé dans la bonne version, ou le redémarrage a échoué.
+If a worker does not become `Ready` again, check
+`sudo journalctl -u kubelet -n 200` on that worker: the kubelet may not have
+been installed in the right version, or the restart failed.
 
-## Pourquoi c'est réaliste
+## Why this is realistic
 
-- **Ordre control plane d'abord** : l'API server doit être en v1.37 avant que
-  les kubelets ne le soient. Un kubelet plus récent que l'API server n'est pas
-  supporté, alors qu'un kubelet plus ancien (jusqu'à trois versions mineures)
-  l'est. `kubeadm upgrade apply` met à jour le control plane, puis
-  `kubeadm upgrade node` prépare chaque worker.
-- **Paquets holdés** : le lab utilise `apt-mark hold` pour éviter les mises à
-  jour involontaires. Une montée de version contrôlée commence donc par
-  `apt-mark unhold`, et se termine par un nouveau `hold`.
-- **Drain/uncordon** : drainer un worker évite d'interrompre des Pods
-  applicatifs pendant le redémarrage du kubelet ; `--ignore-daemonsets` est
-  nécessaire pour ne pas bloquer sur les DaemonSets.
-- **Pas de downgrade dans reset.sh** : une fois les paquets et les nœuds en
-  v1.37, revenir en v1.36 exigerait de réinstaller les paquets et de faire
-  `kubeadm upgrade` dans l'autre sens, ce qui n'est pas supporté de façon
-  fiable. Le lab Vagrant étant jetable, le plus propre est de le reconstruire.
+- **Control plane first order**: the API server must be in v1.37 before
+  the kubelets are. A kubelet newer than the API server is not
+  supported, whereas an older kubelet (up to three minor versions)
+  is. `kubeadm upgrade apply` updates the control plane, then
+  `kubeadm upgrade node` prepares each worker.
+- **Held packages**: the lab uses `apt-mark hold` to avoid involuntary
+  updates. A controlled upgrade therefore starts with
+  `apt-mark unhold`, and ends with a new `hold`.
+- **Drain/uncordon**: draining a worker avoids interrupting application Pods
+  during the kubelet restart; `--ignore-daemonsets` is
+  necessary to avoid blocking on the DaemonSets.
+- **No downgrade in reset.sh**: once the packages and the nodes are in
+  v1.37, going back to v1.36 would require reinstalling the packages and doing
+  `kubeadm upgrade` in the other direction, which is not reliably
+  supported. The Vagrant lab being disposable, the cleanest approach is to
+  rebuild it.

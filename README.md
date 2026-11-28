@@ -1,105 +1,107 @@
-# Lab CKA — environnement d'entraînement type examen
+# CKA Lab — exam-style training environment
 
-Cluster Kubernetes Vagrant (1 control plane + 2 workers) avec un desktop XFCE
-qui reproduit l'environnement d'examen CKA : terminal, Firefox, VSCodium,
-clavier virtuel, prompt `candidate@base`, et une ExamUI locale (questions à
-gauche, timer 70 min, Remote Desktop noVNC à droite).
+Vagrant Kubernetes cluster (1 control plane + 2 workers) with an XFCE desktop
+that reproduces the CKA exam environment: terminal, Firefox, VSCodium,
+virtual keyboard, `candidate@base` prompt, and a local ExamUI (questions on the
+left, 70-min timer, noVNC Remote Desktop on the right).
 
-Les exercices se trouvent dans [cka-practice-labs/](cka-practice-labs/), organisés
-par domaine CKA : `troubleshooting/`, `architecture/`, `networking/` et
-`mini-exams/`. Chaque exercice a son `setup.sh`, `README.md`, `validate.sh`,
-`reset.sh` et `solution.md` (solutions en français).
+The exercises are in [cka-practice-labs/](cka-practice-labs/), organized
+by CKA domain: `troubleshooting/`, `architecture/`, `networking/`,
+`mini-exams/` and `killercoda/`. Each exercise has its own `setup.sh`, `README.md`,
+`validate.sh`, `reset.sh` and `solution.md` (solutions in English). The
+`killercoda/` series groups 49 additional exercises imported from the public
+CKA-KillerCoda collection and adapted to the lab cluster.
 
 ## Architecture
 
-| Rôle | VM Vagrant | Hostname / node K8s | IP | CPU / RAM / Disque |
+| Role | Vagrant VM | Hostname / K8s node | IP | CPU / RAM / Disk |
 |---|---|---|---|---|
-| Control plane + desktop | `cp1` | `base` | 192.168.56.10 | 4 / 6 Go / 40 Go |
-| Worker | `w1` | `node01` | 192.168.56.11 | 2 / 2 Go / 20 Go |
-| Worker | `w2` | `node02` | 192.168.56.12 | 2 / 2 Go / 20 Go |
+| Control plane + desktop | `cp1` | `base` | 192.168.56.10 | 4 / 6 GB / 40 GB |
+| Worker | `w1` | `node01` | 192.168.56.11 | 2 / 2 GB / 20 GB |
+| Worker | `w2` | `node02` | 192.168.56.12 | 2 / 2 GB / 20 GB |
 
 - Ubuntu 24.04, containerd, kubeadm/kubelet/kubectl, Cilium.
-- Utilisateur desktop `candidate`, sudo sans mot de passe (UID attribué
-  automatiquement, car l'image cloud réserve déjà 1000/1001).
-- `vagrant` reste l'utilisateur de provisioning et de `vagrant ssh`.
-- `candidate@base` peut faire `ssh node01` / `ssh node02` sans mot de passe
-  (nécessaire pour B06 et D14).
+- Desktop user `candidate`, passwordless sudo (UID assigned
+  automatically, because the cloud image already reserves 1000/1001).
+- `vagrant` remains the provisioning and `vagrant ssh` user.
+- `candidate@base` can run `ssh node01` / `ssh node02` without a password
+  (required for B06 and D14).
 
-## Démarrage
+## Getting started
 
-Prérequis : Vagrant + libvirt/KVM, environ 10 Go de RAM libre pour les VMs,
-80 Go de disque, accès Internet depuis les VMs.
+Prerequisites: Vagrant + libvirt/KVM, about 10 GB of free RAM for the VMs,
+80 GB of disk, Internet access from the VMs.
 
 ```bash
 vagrant validate
-vagrant up          # premier lancement : 20 à 30 minutes
+vagrant up          # first launch: 20 to 30 minutes
 ```
 
-Le premier `vagrant up` installe XFCE, Firefox, VSCodium, noVNC, Cilium et les
-images Kubernetes. Les provisioners sont idempotents : `kubeadm init/join` ne
-se relance pas si le cluster existe déjà.
+The first `vagrant up` installs XFCE, Firefox, VSCodium, noVNC, Cilium and the
+Kubernetes images. The provisioners are idempotent: `kubeadm init/join` is not
+re-run if the cluster already exists.
 
-## Accès
+## Access
 
-| Service | URL / hôte | Identifiants |
+| Service | URL / host | Credentials |
 |---|---|---|
-| ExamUI (principal) | <http://192.168.56.10:8080/> | — |
-| noVNC direct (secours) | <http://192.168.56.10:6080/vnc.html> | mot de passe VNC `cka-lab1` |
-| RDP (secours) | `192.168.56.10:3389` | `candidate` / `candidate` |
-| SSH base | `bash scripts/ssh-base.sh` | clé `provision/.lab_key` |
-| SSH workers | `ssh candidate@192.168.56.11` (depuis base) | clé labo |
+| ExamUI (main) | <http://192.168.56.10:8080/> | — |
+| noVNC direct (fallback) | <http://192.168.56.10:6080/vnc.html> | VNC password `cka-lab1` |
+| RDP (fallback) | `192.168.56.10:3389` | `candidate` / `candidate` |
+| SSH base | `bash scripts/ssh-base.sh` | `provision/.lab_key` key |
+| SSH workers | `ssh candidate@192.168.56.11` (from base) | lab key |
 
-Ouvrez l'ExamUI dans le navigateur de votre hôte (Firefox ou Chromium), pas
-dans le Firefox du desktop. Les services sont sur le réseau privé libvirt,
-accessible uniquement depuis l'hôte.
+Open the ExamUI in your host's browser (Firefox or Chromium), not
+in the desktop's Firefox. The services are on the libvirt private network,
+accessible only from the host.
 
-Mots de passe configurables avant le `vagrant up` :
+Passwords configurable before `vagrant up`:
 
 ```bash
 export CKA_DESKTOP_PASSWORD='candidate'   # SSH/RDP
-export CKA_VNC_PASSWORD='cka-lab1'       # VNC (8 caractères max)
+export CKA_VNC_PASSWORD='cka-lab1'       # VNC (8 characters max)
 ```
 
-`CKA_VNC_PASSWORD` est tronqué à 8 caractères, limite de l'authentification VNC.
+`CKA_VNC_PASSWORD` is truncated to 8 characters, the limit of VNC authentication.
 
-## Le desktop d'examen
+## The exam desktop
 
-- XFCE avec wallpaper bleu, panneau supérieur (Applications, Terminal, horloge)
-  et dock inférieur (Terminal, VSCodium, Firefox, Keyboard, File Manager).
-- Terminal sombre ouvert au login, prompt `candidate@base:~$`.
-- Firefox installé en `.deb` (pas le snap Ubuntu), page d'accueil
+- XFCE with a blue wallpaper, top panel (Applications, Terminal, clock)
+  and bottom dock (Terminal, VSCodium, Firefox, Keyboard, File Manager).
+- Dark terminal opened at login, `candidate@base:~$` prompt.
+- Firefox installed as a `.deb` (not the Ubuntu snap), home page
   `https://kubernetes.io/docs/home/`.
-- VSCodium, clavier virtuel Onboard, Thunar.
-- Clavier **FR AZERTY par défaut** (choix utilisateur). L'examen réel utilise
-  un clavier **US QWERTY** : basculez avec `cka-keyboard us` (ou l'icône clavier
-  du panneau après y avoir ajouté US), et refaites au moins une session
-  chronométrée en US.
-- Session XFCE dédiée sur `DISPLAY=:1` (Xvfb 1920×1080), servie par x11vnc +
-  websockify. `xrdp` reste disponible en secours.
+- VSCodium, Onboard virtual keyboard, Thunar.
+- **FR AZERTY keyboard by default** (user choice). The real exam uses
+  a **US QWERTY** keyboard: switch with `cka-keyboard us` (or the keyboard icon
+  in the panel after adding US to it), and redo at least one timed session
+  in US.
+- Dedicated XFCE session on `DISPLAY=:1` (Xvfb 1920×1080), served by x11vnc +
+  websockify. `xrdp` remains available as a fallback.
 
-### Copier/coller
+### Copy/paste
 
-- Dans le terminal : `Ctrl+Shift+C` / `Ctrl+Shift+V`.
-- Depuis l'ExamUI : les boutons « Copy to desktop » envoient le texte au
-  presse-papier distant ; collez ensuite avec `Ctrl+Shift+V` dans le terminal.
-- Pour du texte copié dans le navigateur de l'hôte, ouvrez le panneau latéral
-  Clipboard de noVNC et collez-le dans sa zone de texte. Quittez la zone (par exemple
-  avec Tab) pour l'envoyer au desktop. Pour récupérer du texte, copiez-le dans le
-  desktop puis copiez-le depuis ce panneau noVNC.
-- En RDP, le presse-papier fonctionne directement entre l'hôte et la session.
+- In the terminal: `Ctrl+Shift+C` / `Ctrl+Shift+V`.
+- From the ExamUI: the "Copy to desktop" buttons send the text to the
+  remote clipboard; then paste with `Ctrl+Shift+V` in the terminal.
+- For text copied in the host's browser, open noVNC's Clipboard side panel
+  and paste it into its text area. Leave the area (for example
+  with Tab) to send it to the desktop. To retrieve text, copy it in the
+  desktop and then copy it from this noVNC panel.
+- Over RDP, the clipboard works directly between the host and the session.
 
 ### Firefox
 
-Firefox utilise ses réglages normaux, sans politique gérée ni filtre de sites.
-Lance-le avec son icône dans le dock du desktop, ou depuis son terminal avec
-`firefox`. Les liens HTTP(S) d'une question s'ouvrent dans ce Firefox via l'ExamUI.
+Firefox uses its normal settings, with no managed policy or site filter.
+Launch it with its icon in the desktop dock, or from its terminal with
+`firefox`. HTTP(S) links in a question open in this Firefox via the ExamUI.
 
-## Les labs
+## The labs
 
-Le repo est copié dans `~/cka-practice-labs` sur `base` (inscriptible, car les
-scripts écrivent dans les dossiers de questions).
+The repo is copied to `~/cka-practice-labs` on `base` (writable, because the
+scripts write into the question directories).
 
-Depuis le terminal du desktop :
+From the desktop terminal:
 
 ```bash
 cd ~/cka-practice-labs/troubleshooting/05-service-reachability
@@ -107,115 +109,119 @@ bash setup.sh
 cat README.md
 bash validate.sh
 bash reset.sh
+
+# The 49 Killercoda exercises follow the same workflow
+cd ~/cka-practice-labs/killercoda/01-pod-basics
 ```
 
-L'ExamUI affiche la question et un encart « Lab helper » avec ces commandes.
+The ExamUI displays the question and a "Lab helper" box with these commands.
+The `killercoda` series appears there as a fifth category.
 
-Le dépôt GitHub est cloné sur l'hôte; la copie `~/cka-practice-labs` dans la VM
-est un miroir sans métadonnées Git. Pour récupérer les changements poussés sur
-GitHub puis mettre à jour le desktop :
+The GitHub repository is cloned on the host; the `~/cka-practice-labs` copy in the VM
+is a mirror without Git metadata. To fetch changes pushed to
+GitHub and then update the desktop:
 
 ```bash
-git pull --ff-only                 # depuis la racine du dépôt sur l'hôte
-bash scripts/sync-labs.sh          # envoie les labs à la VM sans supprimer les fichiers en trop
+git pull --ff-only                 # from the repository root on the host
+bash scripts/sync-labs.sh          # sends the labs to the VM without deleting extra files
 ```
 
-Les fichiers modifiés dans le dépôt local doivent être commités ou mis de côté
-avant le `git pull`. La synchronisation met à jour les fichiers homonymes dans la
-VM; termine ou sauvegarde ton travail dans un exercice avant de la lancer.
-Pour forcer un miroir exact (supprime les fichiers en trop dans la VM) :
+Files modified in the local repository must be committed or stashed
+before `git pull`. The sync updates files with the same name in the
+VM; finish or save your work in an exercise before running it.
+To force an exact mirror (deletes extra files in the VM):
 
 ```bash
 bash scripts/sync-labs.sh --prune
 ```
 
-## SSH et nœuds
+## SSH and nodes
 
 ```bash
-# Depuis l'hôte
+# From the host
 bash scripts/ssh-base.sh
 bash scripts/ssh-base.sh 'kubectl get nodes -o wide'
 
-# Depuis le desktop (terminal)
+# From the desktop (terminal)
 ssh node01
 ssh node02
-sudo -n true   # sudo sans mot de passe pour les tâches node-level
+sudo -n true   # passwordless sudo for node-level tasks
 ```
 
-`vagrant ssh cp1` fonctionne toujours en tant que `vagrant` ; pour passer à
-l'utilisateur desktop : `sudo -iu candidate`.
+`vagrant ssh cp1` still works as `vagrant`; to switch to
+the desktop user: `sudo -iu candidate`.
 
-## Capture du desktop
+## Desktop screenshot
 
 ```bash
 bash scripts/screenshot-desktop.sh /tmp/cka-desktop.png
 ```
 
-Utile pour comparer le rendu avec les captures officielles de l'ExamUI.
+Useful for comparing the rendering with the official ExamUI screenshots.
 
-## Re-provisionner sans casser le cluster
+## Re-provisioning without breaking the cluster
 
 ```bash
-# Réinstaller les assets, le desktop, l'ExamUI et les labs depuis l'hôte
+# Reinstall the assets, the desktop, the ExamUI and the labs from the host
 vagrant provision cp1 --provision-with desktop-assets,desktop,desktop-config,exam-console-files,exam-console,labs-files,labs
 
-# Ou seulement une partie, par exemple la config du desktop ou l'ExamUI
+# Or only part of it, for example the desktop config or the ExamUI
 vagrant provision cp1 --provision-with desktop-assets,desktop-config
 vagrant provision cp1 --provision-with exam-console-files,exam-console
 
-# Vérifier l'état
+# Check the status
 vagrant ssh cp1 -c 'kubectl get nodes -o wide'
 ```
 
-Les noms de provisioners sont définis dans le [Vagrantfile](Vagrantfile). Le repo
-des labs dans la VM est mis à jour plus simplement avec `bash scripts/sync-labs.sh`.
+The provisioner names are defined in the [Vagrantfile](Vagrantfile). The labs
+repo in the VM is more easily updated with `bash scripts/sync-labs.sh`.
 
-Après une modification de configuration ou de mot de passe, `systemctl enable
---now` ne redémarre pas un service déjà actif :
+After a configuration or password change, `systemctl enable
+--now` does not restart an already active service:
 
 ```bash
 vagrant ssh cp1 -c 'sudo systemctl restart exam-desktop exam-vnc exam-novnc exam-console'
 ```
 
-Reconstruction complète (destructive) :
+Full rebuild (destructive):
 
 ```bash
 vagrant destroy -f
 vagrant up
 ```
 
-Si vous changez `CKA_DESKTOP_PASSWORD` ou `CKA_VNC_PASSWORD` après coup,
-re-provisionnez `candidate`, `desktop` et `exam-console` (le premier met à jour
-le mot de passe du compte, les deux autres le mot de passe VNC).
+If you change `CKA_DESKTOP_PASSWORD` or `CKA_VNC_PASSWORD` afterwards,
+re-provision `candidate`, `desktop` and `exam-console` (the first updates
+the account password, the other two update the VNC password).
 
-## Dépannage
+## Troubleshooting
 
 ```bash
 vagrant ssh cp1 -c 'systemctl status exam-xvfb exam-desktop exam-vnc exam-novnc exam-console xrdp'
 vagrant ssh cp1 -c 'journalctl -u exam-desktop -u exam-console -n 100 --no-pager'
 ```
 
-- **ExamUI inaccessible** : vérifier `exam-console` sur le port 8080 et le
-  navigateur de l'hôte. `curl http://192.168.56.10:8080/healthz` doit répondre
+- **ExamUI unreachable**: check `exam-console` on port 8080 and the
+  host's browser. `curl http://192.168.56.10:8080/healthz` must return
   `ok`.
-- **Desktop noir / pas de VNC** : vérifier `exam-xvfb`, `exam-desktop`,
-  `exam-vnc` et `exam-novnc`. La session est sur `DISPLAY=:1`.
-- **Firefox ne s'ouvre pas depuis un lien** : le service `exam-console` tourne
-  en `candidate` avec `DISPLAY=:1` ; vérifier que Firefox est installé.
-- **VSCodium affiche une fenêtre noire** : le wrapper `cka-codium` force le
-  rendu logiciel (pas de GPU sous Xvfb). Relancez-le via `cka-codium` plutôt
-  que `codium`.
-- **VSCodium/Firefox refusent de démarrer (répertoires non accessibles)** :
-  la session Xvfb utilise un répertoire d'exécution dédié `/run/cka-desktop`
-  (logind supprime `/run/user/<uid>` quand une session SSH/RDP se termine).
-  Lancez `bash scripts/desktop-diagnostics.sh` et collez la sortie pour
-  diagnostic.
-- **B06/D14 échouent sur le SSH worker** : vérifier
-  `ssh node01 'sudo -n true'` depuis le terminal du desktop.
-- **Le `kubeconfig` à la racine est obsolète** après un rebuild ; régénérez-le
-  si vous utilisez `kubectl` depuis l'hôte :
+- **Black desktop / no VNC**: check `exam-xvfb`, `exam-desktop`,
+  `exam-vnc` and `exam-novnc`. The session is on `DISPLAY=:1`.
+- **Firefox does not open from a link**: the `exam-console` service runs
+  as `candidate` with `DISPLAY=:1`; check that Firefox is installed.
+- **VSCodium shows a black window**: the `cka-codium` wrapper forces
+  software rendering (no GPU under Xvfb). Relaunch it via `cka-codium` rather
+  than `codium`.
+- **VSCodium/Firefox refuse to start (directories not accessible)**:
+  the Xvfb session uses a dedicated runtime directory `/run/cka-desktop`
+  (logind removes `/run/user/<uid>` when an SSH/RDP session ends).
+  Run `bash scripts/desktop-diagnostics.sh` and paste the output for
+  diagnosis.
+- **B06/D14 fail on worker SSH**: check
+  `ssh node01 'sudo -n true'` from the desktop terminal.
+- **The `kubeconfig` at the root is stale** after a rebuild; regenerate it
+  if you use `kubectl` from the host:
   `vagrant ssh cp1 -c 'sudo cat /etc/kubernetes/admin.conf' > kubeconfig`.
 
-L'ExamUI locale est une reproduction d'entraînement, pas l'interface officielle
-de l'examen. Le vrai Remote Desktop utilise un clavier US et un navigateur limité
-aux ressources autorisées ; ce lab privilégie un Firefox librement utilisable.
+The local ExamUI is a training reproduction, not the official
+exam interface. The real Remote Desktop uses a US keyboard and a browser restricted
+to allowed resources; this lab favors a freely usable Firefox.

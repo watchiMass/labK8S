@@ -1,14 +1,14 @@
-# Solution — Cycle de vie d'une release Helm
+# Solution — Helm release lifecycle
 
-> À lire après avoir tenté l'exercice.
+> Read this after attempting the exercise.
 
-## Symptôme
+## Symptom
 
-Le chart local `chart/` existe, le namespace `cka-a07` existe, mais aucune
-release `storefront` n'est installée. L'objectif est de construire un historique
-Helm de trois révisions se terminant sur l'état de la révision 1.
+The local chart `chart/` exists, the namespace `cka-a07` exists, but no
+release `storefront` is installed. The objective is to build a Helm
+history of three revisions ending on the state of revision 1.
 
-## Diagnostic
+## Diagnosis
 
 ```bash
 helm -n cka-a07 list
@@ -17,29 +17,29 @@ helm -n cka-a07 history storefront
 kubectl -n cka-a07 get deployment,service,pods
 ```
 
-Tant qu'aucune release n'est installée, `helm status` renvoie
-`Error: release: not found`. On vérifie aussi le rendu du chart avant de
-l'installer :
+As long as no release is installed, `helm status` returns
+`Error: release: not found`. We also check the chart rendering before
+installing it:
 
 ```bash
 helm template storefront ./chart
 ```
 
-Le rendu doit produire un Deployment avec `replicas: 1`, l'image
-`nginx:1.27-alpine` et un Service sur le port 80.
+The rendering must produce a Deployment with `replicas: 1`, the image
+`nginx:1.27-alpine` and a Service on port 80.
 
-## Correction
+## Fix
 
-### 1. Installer la release avec 2 réplicas (révision 1)
+### 1. Install the release with 2 replicas (revision 1)
 
 ```bash
 helm install storefront ./chart -n cka-a07 --set replicaCount=2
 ```
 
-`--set replicaCount=2` surcharge la valeur `1` de `values.yaml` pour cette
-release. Le chart n'est pas modifié : la valeur reste paramétrable.
+`--set replicaCount=2` overrides the value `1` from `values.yaml` for this
+release. The chart is not modified: the value remains parameterizable.
 
-### 2. Vérifier la révision 1
+### 2. Verify revision 1
 
 ```bash
 helm status storefront -n cka-a07
@@ -47,30 +47,30 @@ helm get values storefront -n cka-a07
 kubectl -n cka-a07 rollout status deployment/storefront
 ```
 
-### 3. Passer à 3 réplicas (révision 2)
+### 3. Move to 3 replicas (revision 2)
 
 ```bash
 helm upgrade storefront ./chart -n cka-a07 --set replicaCount=3
 helm history storefront -n cka-a07
 ```
 
-`helm upgrade` crée une nouvelle révision. Par défaut, les valeurs non
-précisées repartent de `values.yaml` du chart ; ici `replicaCount=3` est
-explicitement fourni.
+`helm upgrade` creates a new revision. By default, values that are not
+specified start again from the chart's `values.yaml`; here `replicaCount=3` is
+explicitly provided.
 
-### 4. Revenir à la révision 1 (révision 3)
+### 4. Return to revision 1 (revision 3)
 
 ```bash
 helm rollback storefront 1 -n cka-a07
 helm history storefront -n cka-a07
 ```
 
-Le rollback ne « supprime » pas la révision 2 : il crée une **nouvelle**
-révision 3 dont le contenu (manifests et valeurs) est celui de la révision 1.
-C'est pour cela que la révision courante vaut 3 et que `replicaCount` revient
-à 2.
+The rollback does not "delete" revision 2: it creates a **new**
+revision 3 whose content (manifests and values) is that of revision 1.
+That is why the current revision is 3 and `replicaCount` goes back
+to 2.
 
-### 5. Vérifier l'état final
+### 5. Verify the final state
 
 ```bash
 helm status storefront -n cka-a07        # STATUS: deployed, REVISION: 3
@@ -79,29 +79,30 @@ kubectl -n cka-a07 get deployment storefront
 kubectl -n cka-a07 get pods -l app.kubernetes.io/instance=storefront
 ```
 
-## Vérification
+## Verification
 
-Le validateur vérifie :
+The validator checks:
 
-- `helm status` : `STATUS: deployed` et `REVISION: 3` ;
-- `helm history` : au moins trois lignes de révision ;
-- `helm get values` : `replicaCount: 2` ;
-- Deployment `storefront` : 2 réplicas demandées, 2 prêtes, image
+- `helm status`: `STATUS: deployed` and `REVISION: 3`;
+- `helm history`: at least three revision lines;
+- `helm get values`: `replicaCount: 2`;
+- Deployment `storefront`: 2 requested replicas, 2 ready, image
   `nginx:1.27-alpine`.
 
 ```bash
 bash validate.sh
 ```
 
-## Pourquoi c'est réaliste
+## Why this is realistic
 
-- Helm conserve chaque révision dans des Secrets du namespace
-  (`sh.helm.release.v1.storefront.vN`). C'est ce qui permet un rollback
-  instantané sans reconstruire les manifests à la main.
-- Un rollback n'est pas un « undo » destructif : il ajoute une révision, ce
-  qui laisse une trace auditable de l'opération.
-- Comprendre la précédence des valeurs (`--set` > `-f` > `values.yaml`) évite
-  les surprises lors des upgrades. `helm get values` ne montre que les valeurs
-  fournies par l'utilisateur, pas toutes les valeurs par défaut du chart.
-- Modifier les templates pour y écrire `replicas: 2` « fonctionnerait » une
-  fois, mais casserait la paramétrabilité du chart et l'esprit de l'exercice.
+- Helm keeps each revision in Secrets of the namespace
+  (`sh.helm.release.v1.storefront.vN`). This is what allows an instant
+  rollback without rebuilding the manifests by hand.
+- A rollback is not a destructive "undo": it adds a revision, which
+  leaves an auditable trace of the operation.
+- Understanding the precedence of values (`--set` > `-f` > `values.yaml`) avoids
+  surprises during upgrades. `helm get values` only shows the values
+  supplied by the user, not all the default values of the chart.
+- Modifying the templates to write `replicas: 2` there "would work"
+  once, but would break the parameterizability of the chart and the spirit of the
+  exercise.

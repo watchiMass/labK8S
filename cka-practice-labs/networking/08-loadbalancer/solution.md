@@ -1,27 +1,27 @@
 # Solution — Load balancer
 
-> À lire après avoir tenté l'exercice.
+> Read this after attempting the exercise.
 
-## Symptôme
+## Symptom
 
-MetalLB est bien présent, mais un Service de type `LoadBalancer` reste avec
-`EXTERNAL-IP: <pending>` : aucun pool d'adresses n'est configuré et aucune
-annonce L2 n'est publiée. Les Pods `web` sont pourtant `Running` et `Ready`.
+MetalLB is present, but a `LoadBalancer` Service stays at
+`EXTERNAL-IP: <pending>`: no address pool is configured and no L2
+announcement is published. Yet the `web` Pods are `Running` and `Ready`.
 
-## Diagnostic
+## Diagnosis
 
-### 1. Vérifier MetalLB
+### 1. Verify MetalLB
 
 ```bash
 kubectl -n metallb-system get pods
 kubectl -n metallb-system get deployment,daemonset
 ```
 
-Le `controller` et les `speaker` (un par nœud) doivent être `Running`. Le
-contrôleur attribue les adresses aux Services `LoadBalancer`, les speakers les
-annoncent sur le réseau.
+The `controller` and the `speaker` (one per node) must be `Running`. The
+controller assigns addresses to `LoadBalancer` Services, and the speakers
+announce them on the network.
 
-### 2. Vérifier la configuration d'adressage
+### 2. Verify the addressing configuration
 
 ```bash
 kubectl -n metallb-system get ipaddresspool
@@ -29,10 +29,10 @@ kubectl -n metallb-system get l2advertisement
 kubectl -n metallb-system get ipaddresspool lab-pool -o yaml
 ```
 
-Aucun pool ni aucune annonce n'existe : MetalLB n'a aucune adresse à
-distribuer.
+No pool and no announcement exist: MetalLB has no address to
+distribute.
 
-### 3. Vérifier le Service
+### 3. Verify the Service
 
 ```bash
 kubectl -n cka-n08 get service web
@@ -40,27 +40,27 @@ kubectl -n cka-n08 get service web-lb -o yaml
 kubectl -n cka-n08 get endpointslices -l kubernetes.io/service-name=web
 ```
 
-Un Service `LoadBalancer` reste `pending` tant que son allocation échoue.
-Vérifier aussi les logs du contrôleur :
+A `LoadBalancer` Service stays `pending` as long as its allocation fails.
+Also check the controller logs:
 
 ```bash
 kubectl -n metallb-system logs deployment/controller | tail -n 40
 ```
 
-### 4. Vérifier le réseau
+### 4. Verify the network
 
 ```bash
 kubectl get nodes -o wide
 curl -s http://192.168.56.200/ -o /dev/null -w '%{http_code}\n'
 ```
 
-Le pool doit être dans le même réseau L2 que les nœuds (`192.168.56.0/24` dans
-le lab Vagrant), sinon les réponses ARP des speakers n'atteindront pas les
+The pool must be on the same L2 network as the nodes (`192.168.56.0/24` in
+the Vagrant lab), otherwise the speakers' ARP responses will not reach the
 clients.
 
-## Correction
+## Fix
 
-### 1. Pool et annonce L2
+### 1. Pool and L2 announcement
 
 ```yaml
 apiVersion: metallb.io/v1beta1
@@ -87,7 +87,7 @@ kubectl apply -f metallb-pool.yaml
 kubectl -n metallb-system get ipaddresspool,l2advertisement
 ```
 
-### 2. Service LoadBalancer
+### 2. LoadBalancer Service
 
 ```yaml
 apiVersion: v1
@@ -109,50 +109,50 @@ spec:
 kubectl apply -f web-lb.yaml
 ```
 
-Points clés :
+Key points:
 
-- Le `speaker` élu pour une adresse répond aux requêtes ARP (IPv4) pour cette
-  adresse sur son nœud. Le trafic arrive donc sur un nœud du cluster, puis
-  kube-proxy le dirige vers un Pod de `web`.
-- `L2Advertisement` doit référencer explicitement `lab-pool` dans
-  `spec.ipAddressPools` ; sans cela, l'adresse est allouée mais jamais annoncée
-  et le Service reste injoignable de l'extérieur.
-- Le Service sélectionne `app=web` et cible le port conteneur 80, ce qui publie
-  les deux Pods comme endpoints.
-- Un Service `LoadBalancer` n'a pas de plan de données propre : il dépend d'un
-  contrôleur externe (ici MetalLB) pour l'adresse et de kube-proxy/CNI pour
-  l'acheminement.
+- The `speaker` elected for an address answers ARP requests (IPv4) for that
+  address on its node. Traffic therefore arrives at a cluster node, then
+  kube-proxy directs it to a `web` Pod.
+- `L2Advertisement` must explicitly reference `lab-pool` in
+  `spec.ipAddressPools`; without it, the address is allocated but never announced
+  and the Service remains unreachable from outside.
+- The Service selects `app=web` and targets container port 80, which publishes
+  both Pods as endpoints.
+- A `LoadBalancer` Service has no data plane of its own: it depends on an
+  external controller (here MetalLB) for the address and on kube-proxy/CNI for
+  forwarding.
 
-## Vérification
+## Verification
 
 ```bash
-# L'adresse doit être dans le pool
+# The address must be in the pool
 kubectl -n cka-n08 get service web-lb -o wide
 
-# Deux endpoints prêts
+# Two ready endpoints
 kubectl -n cka-n08 get endpointslices -l kubernetes.io/service-name=web-lb
 
-# La page nginx doit répondre depuis le nœud de contrôle
+# The nginx page must respond from the control node
 EXT_IP=$(kubectl -n cka-n08 get service web-lb \
   -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
 curl -s -o /dev/null -w '%{http_code}\n' "http://$EXT_IP/"
 ```
 
-Attendu : `EXTERNAL-IP` entre `192.168.56.200` et `192.168.56.210`, deux
-endpoints, et un code HTTP `200`.
+Expected: `EXTERNAL-IP` between `192.168.56.200` and `192.168.56.210`, two
+endpoints, and an HTTP `200` code.
 
-En cas d'échec, inspecter les logs du speaker élu :
+If it fails, inspect the logs of the elected speaker:
 
 ```bash
 kubectl -n metallb-system logs daemonset/speaker | tail -n 50
 ```
 
-## Pourquoi c'est réaliste
+## Why this is realistic
 
-- Sur un cluster bare-metal (kubeadm), il n'existe pas de load balancer
-  fourni par le cloud : sans MetalLB, tout Service `LoadBalancer` reste
-  `<pending>`. C'est un cas d'examen fréquent.
-- La séparation pool / annonce est volontaire : un pool définit les adresses
-  disponibles, l'annonce définit comment elles sont exposées (L2/ARP ou BGP).
-- Une plage L2 doit être routable et libre ; un pool hors du réseau des nœuds
-  produit un Service avec une adresse mais injoignable — un piège classique.
+- On a bare-metal cluster (kubeadm), there is no load balancer
+  provided by the cloud: without MetalLB, every `LoadBalancer` Service stays
+  `<pending>`. This is a frequent exam case.
+- The pool / announcement separation is intentional: a pool defines the
+  available addresses, the announcement defines how they are exposed (L2/ARP or BGP).
+- An L2 range must be routable and free; a pool outside the nodes' network
+  produces a Service with an address but unreachable — a classic pitfall.

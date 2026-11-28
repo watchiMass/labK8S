@@ -1,36 +1,36 @@
-# Solution — Personnalisation du DNS de cluster
+# Solution — Cluster DNS Customization
 
-> À lire après avoir tenté l'exercice.
+> Read this after attempting the exercise.
 
-## Symptôme
+## Symptom
 
-Depuis le Pod `client` :
+From the `client` Pod:
 
 ```bash
 kubectl -n cka-n03 exec client -- nslookup api.internal.
 ```
 
-renvoie `NXDOMAIN` (ou `can't resolve`), alors que les noms Kubernetes
-habituels fonctionnent :
+it returns `NXDOMAIN` (or `can't resolve`), while the usual Kubernetes
+names work:
 
 ```bash
 kubectl -n cka-n03 exec client -- \
   nslookup kubernetes.default.svc.cluster.local
 ```
 
-Le Service `backend` existe et répond en interne, mais aucun nom DNS
-`api.internal.` ne lui est associé.
+The `backend` Service exists and responds internally, but no `api.internal.`
+DNS name is associated with it.
 
-## Diagnostic
+## Diagnosis
 
-### 1. Vérifier que le problème est bien côté DNS
+### 1. Verify that the problem is indeed on the DNS side
 
 ```bash
 kubectl -n cka-n03 get deployment,service,endpointslices
 kubectl -n cka-n03 exec client -- cat /etc/resolv.conf
 ```
 
-Le Pod `client` utilise CoreDNS comme serveur DNS :
+The `client` Pod uses CoreDNS as its DNS server:
 
 ```text
 nameserver 10.96.0.10
@@ -38,34 +38,34 @@ search cka-n03.svc.cluster.local svc.cluster.local cluster.local
 options ndots:5
 ```
 
-`backend` a bien des endpoints. Le nom `api.internal.` n'existe simplement dans
-aucune zone connue de CoreDNS.
+`backend` does have endpoints. The name `api.internal.` simply does not exist
+in any zone known to CoreDNS.
 
-### 2. Inspecter la configuration CoreDNS
+### 2. Inspect the CoreDNS configuration
 
 ```bash
 kubectl -n kube-system get configmap coredns -o yaml
 kubectl -n kube-system get pods -l k8s-app=kube-dns
 ```
 
-Le Corefile ne contient qu'un bloc serveur `.:53` avec les plugins standards
-(`kubernetes`, `forward`, `cache`, etc.). Aucune règle ne traite
-`api.internal.`, donc la requête atteint `forward` et part vers le résolveur
-du nœud, qui ne connaît pas ce nom privé.
+The Corefile contains only one server block, `.:53`, with the standard plugins
+(`kubernetes`, `forward`, `cache`, etc.). No rule handles
+`api.internal.`, so the request reaches `forward` and leaves to the node's
+resolver, which does not know this private name.
 
-### 3. Comprendre le point clé : le point final
+### 3. Understand the key point: the trailing dot
 
-Le nom demandé est `api.internal.` **avec un point final**, c'est-à-dire un nom
-absolu (FQDN). Sans ce point, le résolveur du Pod applique la liste `search` et
-`ndots:5` : `api.internal` (2 points, moins que `ndots:5`) serait d'abord
-essayé comme `api.internal.cka-n03.svc.cluster.local`, puis
-`api.internal.svc.cluster.local`, etc. C'est pour cela que l'énoncé impose le
-point final : la requête arrive telle quelle à CoreDNS sous la forme
+The requested name is `api.internal.` **with a trailing dot**, i.e. an absolute
+name (FQDN). Without this dot, the Pod's resolver applies the `search` list and
+`ndots:5`: `api.internal` (2 dots, fewer than `ndots:5`) would first be
+tried as `api.internal.cka-n03.svc.cluster.local`, then
+`api.internal.svc.cluster.local`, etc. That is why the statement requires the
+trailing dot: the query arrives at CoreDNS as-is in the form
 `api.internal.`.
 
-## Correction
+## Fix
 
-Ajouter une règle `rewrite` dans le bloc serveur `.:53` du Corefile :
+Add a `rewrite` rule in the `.:53` server block of the Corefile:
 
 ```text
 .:53 {
@@ -89,51 +89,51 @@ Ajouter une règle `rewrite` dans le bloc serveur `.:53` du Corefile :
 }
 ```
 
-La ligne essentielle est :
+The essential line is:
 
 ```text
 rewrite name exact api.internal. backend.cka-n03.svc.cluster.local.
 ```
 
-Détail de la syntaxe :
+Syntax details:
 
-- `rewrite` est le plugin de réécriture de requêtes ;
-- `name` indique que l'on réécrit le nom de la question ;
-- `exact` impose une correspondance stricte, sans expression régulière ni
-  suffixe. `api.internal.` (avec le point) ne correspond qu'à ce FQDN exact ;
-- la cible `backend.cka-n03.svc.cluster.local.` est un FQDN absolu (point
-  final) que le plugin `kubernetes` sait résoudre vers la ClusterIP du Service
-  `backend` ;
-- le point final des deux côtés est indispensable : sans lui, la règle ne
-  correspondrait pas au nom absolu reçu, ou la cible serait interprétée comme
-  un nom relatif.
+- `rewrite` is the query-rewriting plugin;
+- `name` indicates that we are rewriting the question name;
+- `exact` enforces a strict match, with no regular expression or
+  suffix. `api.internal.` (with the dot) matches only that exact FQDN;
+- the target `backend.cka-n03.svc.cluster.local.` is an absolute FQDN (trailing
+  dot) that the `kubernetes` plugin knows how to resolve to the ClusterIP of the
+  `backend` Service;
+- the trailing dot on both sides is essential: without it, the rule would not
+  match the absolute name received, or the target would be interpreted as
+  a relative name.
 
-L'ordre textuel des plugins dans le bloc n'est pas l'ordre d'exécution :
-CoreDNS suit l'ordre de son `plugin.cfg`. `rewrite` y est exécuté avant
-`kubernetes`, donc la requête est réécrite puis résolue par la zone du
-cluster. Par défaut, le plugin réécrit aussi le nom dans la réponse, si bien
-que le client voit toujours `api.internal.` avec l'IP du Service.
+The textual order of the plugins in the block is not the execution order:
+CoreDNS follows the order of its `plugin.cfg`. `rewrite` is executed there
+before `kubernetes`, so the query is rewritten and then resolved by the
+cluster zone. By default, the plugin also rewrites the name in the response,
+so the client always sees `api.internal.` with the Service IP.
 
-### Appliquer
+### Apply
 
 ```bash
 kubectl -n kube-system edit configmap coredns
 ```
 
-Ajouter la ligne, enregistrer, puis recharger CoreDNS :
+Add the line, save, then reload CoreDNS:
 
 ```bash
 kubectl -n kube-system rollout restart deployment/coredns
 kubectl -n kube-system rollout status deployment/coredns --timeout=120s
 ```
 
-Le plugin `reload` surveille le fichier monté et recharge la configuration,
-mais un redémarrage explicite garantit que tous les Pods ont la nouvelle
-version et évite les états transitoires.
+The `reload` plugin watches the mounted file and reloads the configuration,
+but an explicit restart guarantees that all Pods have the new
+version and avoids transient states.
 
 ### Alternatives
 
-- Plugin `hosts` :
+- `hosts` plugin:
 
   ```text
   hosts {
@@ -142,17 +142,17 @@ version et évite les états transitoires.
   }
   ```
 
-  Cela fonctionne mais **fige l'IP** : si la ClusterIP de `backend` change (le
-  Service est recréé), le nom pointe vers une adresse morte. La règle
-  `rewrite` reste dynamique.
+  This works but **hardcodes the IP**: if the `backend` ClusterIP changes (the
+  Service is recreated), the name points to a dead address. The `rewrite` rule
+  remains dynamic.
 
-- Plugin `template` : répond directement avec une valeur A, mais il faut là
-  aussi connaître l'IP à l'avance.
+- `template` plugin: responds directly with an A value, but here too you must
+  know the IP in advance.
 
-La solution `rewrite` est préférée car elle délègue la résolution au plugin
-`kubernetes` et suit automatiquement la ClusterIP du Service.
+The `rewrite` solution is preferred because it delegates resolution to the
+`kubernetes` plugin and automatically follows the Service's ClusterIP.
 
-## Vérification
+## Verification
 
 ```bash
 kubectl -n cka-n03 get service backend -o jsonpath='{.spec.clusterIP}'; echo
@@ -164,22 +164,22 @@ kubectl -n cka-n03 exec client -- \
 kubectl -n kube-system get deployment coredns
 ```
 
-Attendu :
+Expected:
 
-- `nslookup api.internal.` affiche `Address: <ClusterIP de backend>` ;
-- les noms Kubernetes existants continuent de se résoudre ;
-- CoreDNS est `Ready` (toutes les répliques).
+- `nslookup api.internal.` shows `Address: <backend ClusterIP>`;
+- existing Kubernetes names continue to resolve;
+- CoreDNS is `Ready` (all replicas).
 
-## Pourquoi c'est réaliste
+## Why this is realistic
 
-- Les entreprises veulent souvent un nom interne stable (`api.internal`,
-  `db.corp`, etc.) qui ne dépende pas du namespace ou du nom du Service
-  Kubernetes, et qui soit identique dans tous les environnements.
-- CoreDNS est le point d'entrée DNS de tous les Pods : une règle dans le
-  ConfigMap s'applique au cluster entier, sans toucher aux applications.
-- Le piège du point final et de `ndots` est très courant : une règle
-  `api.internal` sans point peut sembler correcte mais ne jamais correspondre
-  aux requêtes réelles.
-- Une erreur dans le Corefile peut casser tout le DNS du cluster ; il faut
-  toujours vérifier `kubernetes.default.svc.cluster.local` après modification
-  et savoir revenir à la sauvegarde (`coredns-corefile.orig`).
+- Companies often want a stable internal name (`api.internal`,
+  `db.corp`, etc.) that does not depend on the namespace or the name of the
+  Kubernetes Service, and that is identical across all environments.
+- CoreDNS is the DNS entry point for all Pods: a rule in the
+  ConfigMap applies to the whole cluster, without touching the applications.
+- The trailing dot and `ndots` pitfall is very common: a rule
+  `api.internal` without a dot may look correct but never match
+  the actual queries.
+- An error in the Corefile can break all DNS in the cluster; you must
+  always check `kubernetes.default.svc.cluster.local` after modification
+  and know how to revert to the backup (`coredns-corefile.orig`).

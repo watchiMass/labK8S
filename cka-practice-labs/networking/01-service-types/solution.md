@@ -1,55 +1,55 @@
-# Solution — Types de Service
+# Solution — Service Types
 
-> À lire après avoir tenté l'exercice.
+> Read this after attempting the exercise.
 
-## Symptôme
+## Symptom
 
-Le scénario ne contient aucun Service. Depuis le Pod `client` :
+The scenario contains no Service. From the `client` Pod:
 
 ```bash
 kubectl -n cka-n01 exec client -- curl -sS --max-time 5 \
   http://web-cluster.cka-n01.svc.cluster.local/
 ```
 
-échoue avec une erreur de résolution DNS (`Could not resolve host`), et
-`http://<node-ip>:30080/` est refusé. Depuis `dns-client`,
-`nslookup web-headless.cka-n01.svc.cluster.local` renvoie `NXDOMAIN`. Les deux
-Pods `web` sont pourtant `Running` et `Ready`.
+it fails with a DNS resolution error (`Could not resolve host`), and
+`http://<node-ip>:30080/` is refused. From `dns-client`,
+`nslookup web-headless.cka-n01.svc.cluster.local` returns `NXDOMAIN`. Yet both
+`web` Pods are `Running` and `Ready`.
 
-## Diagnostic
+## Diagnosis
 
-### 1. État des Services et des Pods
+### 1. State of Services and Pods
 
 ```bash
 kubectl -n cka-n01 get services
 kubectl -n cka-n01 get pods --show-labels -o wide
 ```
 
-`kubectl get services` ne retourne aucun objet. Les deux Pods `web` portent
-bien le label `app=web` et ont chacun une adresse IP de Pod distincte.
+`kubectl get services` returns no objects. Both `web` Pods do carry the
+`app=web` label and each has a distinct Pod IP address.
 
-### 2. Vérifier que la résolution est bien liée au Service
+### 2. Verify that resolution is indeed tied to the Service
 
 ```bash
 kubectl -n cka-n01 exec client -- cat /etc/resolv.conf
 kubectl -n cka-n01 exec dns-client -- nslookup kubernetes.default.svc.cluster.local
 ```
 
-Le Pod utilise CoreDNS (`kube-dns.kube-system.svc.cluster.local`) et les noms
-qui existent déjà se résolvent : le problème n'est pas le DNS du cluster, mais
-l'absence des enregistrements correspondant aux Services à créer.
+The Pod uses CoreDNS (`kube-dns.kube-system.svc.cluster.local`) and names
+that already exist do resolve: the problem is not the cluster DNS, but the
+absence of records corresponding to the Services to be created.
 
-### 3. Comprendre ce qu'un Service publie
+### 3. Understand what a Service publishes
 
-Un Service avec sélecteur ne crée pas de Pod : il demande au contrôleur
-d'endpoints de remplir un **EndpointSlice** avec les adresses des Pods qui
-correspondent au sélecteur. C'est ce slice que kube-proxy transforme en règles
-de forwarding. Sans Service, il n'y a ni IP virtuelle, ni règle, ni nom DNS.
+A Service with a selector does not create Pods: it asks the endpoints
+controller to fill an **EndpointSlice** with the addresses of the Pods that
+match the selector. It is this slice that kube-proxy turns into forwarding
+rules. Without a Service, there is no virtual IP, no rule, and no DNS name.
 
-## Correction
+## Fix
 
-Créer les trois Services avec le même sélecteur `app: web`. Chaque Service a
-son propre rôle.
+Create the three Services with the same `app: web` selector. Each Service has
+its own role.
 
 ```yaml
 apiVersion: v1
@@ -97,55 +97,54 @@ spec:
       targetPort: 80
 ```
 
-Appliquer :
+Apply:
 
 ```bash
 kubectl apply -f services.yaml
 ```
 
-Ou directement :
+Or directly:
 
 ```bash
 kubectl -n cka-n01 create service clusterip web-cluster --tcp=80:80 \
   --dry-run=client -o yaml | kubectl apply -f -
 ```
 
-puis adapter `web-node` et `web-headless` (le plus simple reste le manifeste
-ci-dessus).
+then adapt `web-node` and `web-headless` (the simplest remains the manifest
+above).
 
-### Ce que fait chaque type
+### What each type does
 
-- **ClusterIP** (`web-cluster`) : kube-proxy attribue une IP virtuelle stable
-  dans la plage des Services. `web-cluster.cka-n01.svc.cluster.local` résout
-  vers cette IP unique ; le trafic est réparti entre les deux Pods. C'est le
-  type par défaut et le seul utilisable pour du trafic interne au cluster.
-- **NodePort** (`web-node`) : reprend le comportement ClusterIP et ouvre en
-  plus le port `30080` sur **chaque** nœud. Le Service reste joignable par son
-  IP de cluster ; le NodePort sert aux clients extérieurs au cluster. La plage
-  par défaut est `30000-32767` et le port doit être libre.
-- **Headless** (`web-headless`) : `clusterIP: None` supprime l'IP virtuelle et
-  le load-balancing de kube-proxy. Le DNS renvoie un enregistrement A par Pod
-  prêt, et non une IP de Service. Le client choisit lui-même l'adresse, ce qui
-  est utile pour les bases de données, les StatefulSets ou tout protocole qui
-  a besoin de connaître les instances individuelles.
+- **ClusterIP** (`web-cluster`): kube-proxy assigns a stable virtual IP
+  in the Services range. `web-cluster.cka-n01.svc.cluster.local` resolves
+  to this single IP; traffic is distributed between the two Pods. It is the
+  default type and the only one usable for traffic internal to the cluster.
+- **NodePort** (`web-node`): takes on the ClusterIP behavior and additionally
+  opens port `30080` on **every** node. The Service remains reachable through
+  its cluster IP; the NodePort is for clients outside the cluster. The default
+  range is `30000-32767` and the port must be free.
+- **Headless** (`web-headless`): `clusterIP: None` removes the virtual IP and
+  kube-proxy's load balancing. DNS returns one A record per ready Pod, not a
+  Service IP. The client chooses the address itself, which is useful for
+  databases, StatefulSets, or any protocol that needs to know the individual
+  instances.
 
-Dans les trois cas, le contrôleur d'endpoints surveille le sélecteur et met à
-jour les EndpointSlices dès qu'un Pod devient prêt ou disparaît. Les
-EndpointsSlices portent le label `kubernetes.io/service-name=<nom>`.
+In all three cases, the endpoints controller watches the selector and updates
+the EndpointSlices as soon as a Pod becomes ready or disappears. The
+EndpointSlices carry the label `kubernetes.io/service-name=<name>`.
 
 ### DNS
 
-CoreDNS crée les enregistrements à partir des Services :
+CoreDNS creates the records from the Services:
 
-- Service ClusterIP : `web-cluster.cka-n01.svc.cluster.local` → A = ClusterIP ;
-- Service headless : `web-headless.cka-n01.svc.cluster.local` → une réponse A
-  contenant **les adresses IP des Pods prêts**.
+- ClusterIP Service: `web-cluster.cka-n01.svc.cluster.local` → A = ClusterIP;
+- headless Service: `web-headless.cka-n01.svc.cluster.local` → an A response
+  containing **the IP addresses of the ready Pods**.
 
-C'est pour cela que `nslookup` sur le Service headless doit afficher les deux
-adresses des Pods `web`, et que `curl` sur le Service ClusterIP doit renvoyer
-la page nginx.
+That is why `nslookup` on the headless Service must show both addresses of the
+`web` Pods, and why `curl` on the ClusterIP Service must return the nginx page.
 
-## Vérification
+## Verification
 
 ```bash
 kubectl -n cka-n01 get services
@@ -164,22 +163,22 @@ kubectl -n cka-n01 exec dns-client -- \
   nslookup web-headless.cka-n01.svc.cluster.local
 ```
 
-Attendu :
+Expected:
 
-- trois Services présents, `web-headless` avec `CLUSTER-IP: None` ;
-- chaque EndpointSlice contient les deux adresses des Pods ;
-- `200` pour le ClusterIP et pour le NodePort ;
-- `nslookup` affiche les deux adresses IP des Pods.
+- three Services present, `web-headless` with `CLUSTER-IP: None`;
+- each EndpointSlice contains both Pod addresses;
+- `200` for both the ClusterIP and the NodePort;
+- `nslookup` shows both Pod IP addresses.
 
-## Pourquoi c'est réaliste
+## Why this is realistic
 
-- Choisir entre ClusterIP, NodePort et headless est une décision d'architecture
-  courante : accès interne, exposition temporaire sur un nœud, ou découverte
-  directe des instances.
-- Un NodePort mal choisi (déjà occupé ou hors plage) est refusé par l'API ; un
-  Service headless mal compris (on s'attend à une IP unique) produit des
-  comportements surprenants côté client.
-- Les EndpointSlices sont la source de vérité moderne pour le routage ; les
-  anciens objets `Endpoints` sont dépréciés.
-- Le DNS headless est la base de la découverte de pairs pour les bases de
-  données et les applications à état.
+- Choosing between ClusterIP, NodePort, and headless is a common architectural
+  decision: internal access, temporary exposure on a node, or direct
+  instance discovery.
+- A poorly chosen NodePort (already in use or out of range) is rejected by the
+  API; a misunderstood headless Service (expecting a single IP) produces
+  surprising behavior on the client side.
+- EndpointSlices are the modern source of truth for routing; the older
+  `Endpoints` objects are deprecated.
+- Headless DNS is the foundation of peer discovery for databases and
+  stateful applications.

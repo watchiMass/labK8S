@@ -1,15 +1,15 @@
 # Solution — Egress policy
 
-> À lire après avoir tenté l'exercice.
+> Read this after attempting the exercise.
 
-## Symptôme
+## Symptom
 
-Le Pod `client` ne joint ni le Service `api`, ni DNS, ni l'IP externe
-`1.1.1.1`. La NetworkPolicy `default-deny-egress` de `cka-n06` bloque tout le
-trafic sortant : dès qu'une politique `Egress` sélectionne un Pod, seules les
-règles explicitement autorisées passent.
+The `client` Pod can reach neither the `api` Service, nor DNS, nor the external
+IP `1.1.1.1`. The `default-deny-egress` NetworkPolicy in `cka-n06` blocks all
+outbound traffic: as soon as an `Egress` policy selects a Pod, only the
+explicitly allowed rules pass.
 
-## Diagnostic
+## Diagnosis
 
 ```bash
 kubectl -n cka-n06 get networkpolicy
@@ -20,13 +20,13 @@ kubectl -n cka-n06 exec client -- sh -c \
   "printf 'GET / HTTP/1.0\r\nHost: 1.1.1.1\r\n\r\n' | nc -w 5 1.1.1.1 80"
 ```
 
-Les trois premiers échouent (DNS, HTTP, connexion TCP). Sans la politique,
-`1.1.1.1:80` répond et `api` est joignable.
+The first three fail (DNS, HTTP, TCP connection). Without the policy,
+`1.1.1.1:80` responds and `api` is reachable.
 
-## Correction
+## Fix
 
-Une seule NetworkPolicy peut ajouter plusieurs règles `egress` ; les règles de
-plusieurs politiques qui sélectionnent le même Pod sont **additives**.
+A single NetworkPolicy can add multiple `egress` rules; the rules from
+several policies that select the same Pod are **additive**.
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -41,7 +41,7 @@ spec:
   policyTypes:
     - Egress
   egress:
-    # 1. DNS cluster
+    # 1. Cluster DNS
     - to:
         - namespaceSelector:
             matchLabels:
@@ -54,7 +54,7 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # 2. Service api par selecteurs
+    # 2. api Service by selectors
     - to:
         - namespaceSelector:
             matchLabels:
@@ -65,7 +65,7 @@ spec:
       ports:
         - protocol: TCP
           port: 5678
-    # 3. IP externe autorisee
+    # 3. Allowed external IP
     - to:
         - ipBlock:
             cidr: 1.1.1.1/32
@@ -78,7 +78,7 @@ spec:
 kubectl apply -f client-egress.yaml
 ```
 
-## Vérification
+## Verification
 
 ```bash
 kubectl -n cka-n06 exec client -- nslookup api.cka-n06-target.svc.cluster.local
@@ -89,28 +89,28 @@ kubectl -n cka-n06 exec client -- sh -c \
   "printf 'GET / HTTP/1.0\r\nHost: 1.0.0.1\r\n\r\n' | nc -w 5 1.0.0.1 80"
 ```
 
-La troisième commande affiche une ligne `HTTP/1.1 301` (ou `HTTP/1.0 301`) :
-TCP/80 vers 1.1.1.1 est autorisé. La quatrième ne renvoie rien : 1.0.0.1 est
-bloqué par le default-deny. La politique `default-deny-egress` doit toujours
-exister.
+The third command prints an `HTTP/1.1 301` line (or `HTTP/1.0 301`):
+TCP/80 to 1.1.1.1 is allowed. The fourth returns nothing: 1.0.0.1 is
+blocked by the default-deny. The `default-deny-egress` policy must still
+exist.
 
-## Pourquoi c'est réaliste
+## Why this is realistic
 
-- **DNS est du trafic egress** : sans règle vers `kube-dns` sur UDP/TCP 53,
-  même les noms de Services ne se résolvent pas. C'est l'erreur la plus
-  fréquente avec un default-deny egress.
-- **`ipBlock` sert aux adresses externes** (API tierce, base de données hors
-  cluster, plage CIDR d'un partenaire). Cilium applique les `ipBlock` au trafic
-  hors cluster ; pour un Pod du cluster, on utilise des sélecteurs
-  d'endpoints/identités. L'exercice fait donc la distinction entre les deux
-  mécanismes.
-- **`nc` plutôt que `wget`** : `1.1.1.1:80` répond par une redirection HTTP
-  vers HTTPS. `wget` suivrait la redirection vers le port 443 (non autorisé) et
-  donnerait un faux négatif. `nc` lit la ligne de statut et prouve que seul le
-  port 80 a été ouvert.
-- Le `/32` limite l'autorisation à une seule adresse ; `1.0.0.1` reste bloqué
-  par le default-deny.
-- Les règles de plusieurs politiques sont cumulatives : conserver
-  `default-deny-egress` et ajouter une politique d'autorisation est la bonne
-  approche. Supprimer le default-deny « solutionnerait » l'exercice mais
-  ouvrirait tout le trafic, ce que le validateur détecte.
+- **DNS is egress traffic**: without a rule to `kube-dns` on UDP/TCP 53,
+  even Service names will not resolve. This is the most
+  common mistake with a default-deny egress.
+- **`ipBlock` is for external addresses** (a third-party API, a database outside
+  the cluster, a partner's CIDR range). Cilium applies `ipBlock` to out-of-cluster
+  traffic; for a Pod in the cluster, you use endpoint/identity selectors. The
+  exercise therefore distinguishes between the two
+  mechanisms.
+- **`nc` rather than `wget`**: `1.1.1.1:80` responds with an HTTP redirect
+  to HTTPS. `wget` would follow the redirect to port 443 (not allowed) and
+  give a false negative. `nc` reads the status line and proves that only
+  port 80 was opened.
+- The `/32` limits the allowance to a single address; `1.0.0.1` remains blocked
+  by the default-deny.
+- Rules from several policies are cumulative: keeping
+  `default-deny-egress` and adding an allow policy is the right
+  approach. Deleting the default-deny would "solve" the exercise but
+  open all traffic, which the validator detects.

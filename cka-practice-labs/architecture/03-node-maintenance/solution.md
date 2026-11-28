@@ -1,17 +1,17 @@
-# Solution — Maintenance d'un worker
+# Solution — Maintenance of a worker
 
-> À lire après avoir tenté l'exercice.
+> Read this after attempting the exercise.
 
-## Symptôme
+## Symptom
 
-Il n'y a pas de panne : le cluster et l'application sont sains. L'objectif est
-une opération d'exploitation planifiée. Le worker indiqué dans `node.txt` doit
-être retiré du service (maintenance matérielle, mise à jour du système, etc.)
-sans interrompre l'application : `web` doit rester à 4/4 Ready.
+There is no outage: the cluster and the application are healthy. The objective
+is a planned operations task. The worker named in `node.txt` must
+be taken out of service (hardware maintenance, system update, etc.)
+without interrupting the application: `web` must stay at 4/4 Ready.
 
-## Diagnostic
+## Diagnosis
 
-Identifier le nœud et l'état actuel :
+Identify the node and its current state:
 
 ```bash
 NODE=$(cat node.txt)
@@ -20,31 +20,31 @@ kubectl get pods -n cka-a03 -o wide
 kubectl -n cka-a03 get deployment web
 ```
 
-Vérifier la répartition avant l'opération :
+Check the distribution before the operation:
 
 ```bash
 kubectl -n cka-a03 get pods -l app=web \
   -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,READY:.status.containerStatuses[0].ready
 ```
 
-Avec les `topologySpreadConstraints` (maxSkew 1 sur `kubernetes.io/hostname`,
-`DoNotSchedule`) et deux workers, les 4 Pods sont répartis 2/2. Après le
-drain, les 4 Pods se replacent sur le worker restant : le scheduler exclut les
-nœuds non schedulables des domaines de topologie, la contrainte reste donc
+With the `topologySpreadConstraints` (maxSkew 1 on `kubernetes.io/hostname`,
+`DoNotSchedule`) and two workers, the 4 Pods are distributed 2/2. After the
+drain, the 4 Pods move onto the remaining worker: the scheduler excludes
+non-schedulable nodes from the topology domains, so the constraint remains
 satisfiable.
 
-## Correction
+## Fix
 
-### 1. Cordonner le worker
+### 1. Cordon the worker
 
 ```bash
 kubectl cordon "$NODE"
 ```
 
-`cordon` marque le Node `spec.unschedulable: true`. Les Pods existants
-continuent de tourner ; seuls les nouveaux placements sont refusés.
+`cordon` marks the Node with `spec.unschedulable: true`. Existing Pods
+keep running; only new placements are refused.
 
-### 2. Vider le worker
+### 2. Drain the worker
 
 ```bash
 kubectl drain "$NODE" \
@@ -52,21 +52,21 @@ kubectl drain "$NODE" \
   --delete-emptydir-data
 ```
 
-- `drain` **évince** les Pods via l'API d'eviction (`Eviction`), ce qui
-  respecte les PodDisruptionBudgets. Il ne s'agit pas d'un `delete` brutal :
-  avec un PDB, l'éviction attend que le budget le permette.
-- `--ignore-daemonsets` est obligatoire lorsque des DaemonSets existent
-  (`kube-proxy`, CNI, etc.) : leurs Pods ne peuvent pas être déplacés et
-  `drain` refuse de continuer sans ce drapeau. Les Pods de DaemonSet restent
-  sur le nœud.
-- `--delete-emptydir-data` autorise la suppression des Pods qui utilisent des
-  volumes `emptyDir` (les données de ces volumes sont perdues, ce qui est
-  attendu pour un Pod éphémère).
-- Si un Pod n'est contrôlé par aucun contrôleur (Pod « nu »), `drain` s'arrête
-  et demande `--force`. Il n'y en a pas ici.
-- Il n'y a **aucun PDB** dans cet exercice : l'éviction n'est pas bloquée.
+- `drain` **evicts** the Pods via the eviction API (`Eviction`), which
+  respects PodDisruptionBudgets. It is not a brutal `delete`:
+  with a PDB, the eviction waits until the budget allows it.
+- `--ignore-daemonsets` is mandatory when DaemonSets exist
+  (`kube-proxy`, CNI, etc.): their Pods cannot be moved and
+  `drain` refuses to continue without this flag. The DaemonSet Pods stay
+  on the node.
+- `--delete-emptydir-data` allows evicting Pods that use
+  `emptyDir` volumes (the data in these volumes is lost, which is
+  expected for an ephemeral Pod).
+- If a Pod is not controlled by any controller (a "bare" Pod), `drain` stops
+  and asks for `--force`. There is none here.
+- There is **no PDB** in this exercise: the eviction is not blocked.
 
-### 3. Vérifier le replacement
+### 3. Check the rescheduling
 
 ```bash
 kubectl get nodes
@@ -74,44 +74,44 @@ kubectl -n cka-a03 get pods -l app=web -o wide
 kubectl -n cka-a03 rollout status deployment/web
 ```
 
-Le nœud doit être `SchedulingDisabled`, les 4 Pods `Running` sur l'autre
-worker, et le Deployment 4/4 Ready.
+The node must be `SchedulingDisabled`, the 4 Pods `Running` on the other
+worker, and the Deployment 4/4 Ready.
 
-### 4. À la fin de la maintenance : uncordon
+### 4. At the end of maintenance: uncordon
 
 ```bash
 kubectl uncordon "$NODE"
 ```
 
-`uncordon` remet `spec.unschedulable` à `false` ; le nœud redevient éligible
-et les Pods peuvent revenir lors des prochains placements. **Cet exercice
-demande de laisser le nœud en maintenance** : ne pas exécuter `uncordon` avant
-la validation. C'est `reset.sh` qui le fera.
+`uncordon` sets `spec.unschedulable` back to `false`; the node becomes eligible
+again and Pods can return during future placements. **This exercise
+asks you to leave the node under maintenance**: do not run `uncordon` before
+validation. It is `reset.sh` that will do it.
 
-## Vérification
+## Verification
 
 ```bash
 NODE=$(cat node.txt)
 kubectl get node "$NODE" -o jsonpath='{.spec.unschedulable}'; echo   # true
-kubectl -n cka-a03 get pods -o wide                                  # aucun Pod sur $NODE
+kubectl -n cka-a03 get pods -o wide                                  # no Pod on $NODE
 kubectl -n cka-a03 get deployment web                                # 4/4 READY
 ```
 
-Le validateur vérifie exactement : nœud non schedulable, aucun Pod de
-`cka-a03` sur ce nœud, Deployment toujours à 4 réplicas `nginx:1.27-alpine`
-avec 4 réplicas prêts, et les 4 Pods sur d'autres nœuds.
+The validator checks exactly: unschedulable node, no Pod of
+`cka-a03` on this node, Deployment still at 4 replicas of `nginx:1.27-alpine`
+with 4 replicas ready, and the 4 Pods on other nodes.
 
-## Pourquoi c'est réaliste
+## Why this is realistic
 
-- La maintenance d'un nœud est une opération courante : `cordon` puis `drain`
-  est la séquence standard, suivie d'`uncordon` une fois le nœud remis en
-  service.
-- `drain` repose sur l'API d'eviction, pas sur une suppression directe : c'est
-  ce qui permet aux PDB de protéger la disponibilité. Sans PDB, l'application
-  peut perdre brièvement des réplicas ; avec un PDB bien réglé, le drain
-  attend.
-- Les DaemonSets sont speciaux : leurs Pods sont liés au nœud et ne peuvent
-  pas être réassignés ; c'est pourquoi `--ignore-daemonsets` est nécessaire.
-- La contrainte de topologie garantit ici que l'application reste disponible
-  malgré la perte d'un worker, à condition de ne pas réduire les réplicas ni
-  modifier l'image.
+- Node maintenance is a common operation: `cordon` then `drain`
+  is the standard sequence, followed by `uncordon` once the node is back
+  in service.
+- `drain` relies on the eviction API, not on a direct deletion: that is
+  what allows PDBs to protect availability. Without a PDB, the application
+  can briefly lose replicas; with a well-tuned PDB, the drain
+  waits.
+- DaemonSets are special: their Pods are tied to the node and cannot
+  be rescheduled; that is why `--ignore-daemonsets` is necessary.
+- The topology constraint here guarantees that the application stays available
+  despite the loss of a worker, provided you do not reduce the replicas or
+  change the image.

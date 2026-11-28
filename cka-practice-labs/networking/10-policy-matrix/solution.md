@@ -1,37 +1,38 @@
 # Solution — Policy matrix
 
-> À lire après avoir tenté l'exercice.
+> Read this after attempting the exercise.
 
-## Symptôme
+## Symptom
 
-Les quatre namespaces contiennent chacun une NetworkPolicy `default-deny`
-(`podSelector: {}`, `policyTypes: [Ingress, Egress]`). Tous les flux sont donc
-refusés dans les deux sens : `front` ne joint ni `api` ni `db`, `api-client` ne
-joint pas `db`, `ops` ne joint rien, et même la résolution DNS échoue puisque
-les requêtes vers CoreDNS sont du trafic egress lui aussi bloqué.
+The four namespaces each contain a `default-deny` NetworkPolicy
+(`podSelector: {}`, `policyTypes: [Ingress, Egress]`). All flows are therefore
+denied in both directions: `front` reaches neither `api` nor `db`, `api-client`
+does not reach `db`, `ops` reaches nothing, and even DNS resolution fails since
+the requests to CoreDNS are egress traffic that is also blocked.
 
-Le validateur vérifie le comportement, pas les objets NetworkPolicy créés : il
-faut donc ouvrir **exactement** la matrice demandée puis vérifier chaque sens.
+The validator checks behavior, not the NetworkPolicy objects created: you
+must therefore open **exactly** the requested matrix and then verify each
+direction.
 
-## Diagnostic
+## Diagnosis
 
 ```bash
 kubectl get networkpolicy -A
 kubectl -n cka-n10-front get networkpolicy default-deny -o yaml
 ```
 
-La `default-deny` sélectionne tous les Pods (`podSelector: {}`) et déclare à
-la fois `Ingress` et `Egress` avec des listes de règles vides : tout est refusé.
+The `default-deny` selects all Pods (`podSelector: {}`) and declares both
+`Ingress` and `Egress` with empty rule lists: everything is denied.
 
-Tester un flux autorisé par la matrice mais encore bloqué :
+Test a flow allowed by the matrix but still blocked:
 
 ```bash
 kubectl -n cka-n10-front exec front -- \
   wget -q -O - -T 4 http://api.cka-n10-api.svc.cluster.local/
 ```
 
-La commande expire (ou échoue à résoudre le nom). Vérifier que les Services et
-leurs endpoints existent bien, pour écarter un problème de sélecteur :
+The command times out (or fails to resolve the name). Verify that the Services
+and their endpoints do exist, to rule out a selector problem:
 
 ```bash
 kubectl -n cka-n10-api get service api
@@ -40,39 +41,39 @@ kubectl -n cka-n10-db  get service db
 kubectl -n cka-n10-db  get endpointslices -l kubernetes.io/service-name=db
 ```
 
-Les endpoints sont présents : le blocage vient bien des NetworkPolicies.
+The endpoints are present: the block indeed comes from the NetworkPolicies.
 
-Tester le DNS directement :
+Test DNS directly:
 
 ```bash
 kubectl -n cka-n10-front exec front -- \
   nslookup kubernetes.default.svc.cluster.local
 ```
 
-L'échec est normal : `default-deny` bloque le port 53 en sortie.
+The failure is normal: `default-deny` blocks port 53 on egress.
 
-## Correction
+## Fix
 
-### Principe
+### Principle
 
-Avec une politique par défaut qui refuse **l'ingress et l'egress**, un flux
-n'est autorisé que si **deux** conditions sont réunies :
+With a default policy that denies **ingress and egress**, a flow
+is allowed only if **two** conditions are met:
 
-1. une politique d'**egress** dans le namespace source autorise la destination
-   (ou le port 53 pour le DNS) ;
-2. une politique d'**ingress** dans le namespace destination autorise la
+1. an **egress** policy in the source namespace allows the destination
+   (or port 53 for DNS);
+2. an **ingress** policy in the destination namespace allows the
    source.
 
-Il faut donc, pour chaque flux de la matrice, une règle côté source et une
-règle côté destination. Les ports des NetworkPolicies désignent toujours le
-**port du conteneur** (`5678` pour `api`, `5432` pour `db`), jamais le port du
-Service.
+Therefore, for each flow in the matrix, you need a rule on the source side and a
+rule on the destination side. NetworkPolicy ports always designate the
+**container port** (`5678` for `api`, `5432` for `db`), never the Service
+port.
 
-Le label `kubernetes.io/metadata.name` est posé automatiquement sur chaque
-namespace depuis Kubernetes 1.21 ; il permet d'écrire des `namespaceSelector`
-sans étiqueter les namespaces à la main.
+The `kubernetes.io/metadata.name` label is set automatically on every
+namespace since Kubernetes 1.21; it lets you write `namespaceSelector`
+without labeling the namespaces by hand.
 
-### Ingress côté destinations
+### Ingress on the destination side
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -111,14 +112,14 @@ spec:
     - Ingress
   ingress:
     - from:
-        # AND : Pods app=api-client du namespace cka-n10-api
+        # AND: app=api-client Pods in the cka-n10-api namespace
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: cka-n10-api
           podSelector:
             matchLabels:
               app: api-client
-        # OR : n'importe quel Pod du namespace cka-n10-ops
+        # OR: any Pod in the cka-n10-ops namespace
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: cka-n10-ops
@@ -127,16 +128,16 @@ spec:
           port: 5432
 ```
 
-Dans une même entrée `from`, `namespaceSelector` et `podSelector` sont
-**combinés en ET**. Deux entrées distinctes de la liste `from` sont
-**combinées en OU**. C'est ce qui autorise `api-client` (seul client du
-namespace `cka-n10-api`) tout en refusant le Pod `api` lui-même.
+Within a single `from` entry, `namespaceSelector` and `podSelector` are
+**combined with AND**. Two distinct entries of the `from` list are
+**combined with OR**. This is what allows `api-client` (the only client in the
+`cka-n10-api` namespace) while denying the `api` Pod itself.
 
-### Egress côté sources (DNS inclus)
+### Egress on the source side (DNS included)
 
-Le DNS est un flux egress vers CoreDNS dans `kube-system` (`k8s-app=kube-dns`,
-port 53 UDP et TCP). Sans cette règle, aucun client ne peut résoudre un nom,
-même si le flux applicatif est autorisé.
+DNS is an egress flow to CoreDNS in `kube-system` (`k8s-app=kube-dns`,
+port 53 UDP and TCP). Without this rule, no client can resolve a name,
+even if the application flow is allowed.
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -221,7 +222,7 @@ spec:
   policyTypes:
     - Egress
   egress:
-    # DNS uniquement : db-client -> api doit rester refusé.
+    # DNS only: db-client -> api must remain denied.
     - to:
         - namespaceSelector:
             matchLabels:
@@ -281,31 +282,31 @@ spec:
           port: 5432
 ```
 
-Appliquer l'ensemble :
+Apply the whole set:
 
 ```bash
 kubectl apply -f matrix.yaml
 ```
 
-Les quatre `default-deny` restent en place : les nouvelles politiques ne font
-qu'ajouter des autorisations, elles ne remplacent ni ne suppriment la politique
-par défaut. Le Pod `front` n'a aucune règle egress vers `cka-n10-db`, et le Pod
-`db-client` aucune règle egress vers `cka-n10-api` : ces flux restent refusés.
+The four `default-deny` policies remain in place: the new policies only
+add authorizations, they neither replace nor delete the default
+policy. The `front` Pod has no egress rule to `cka-n10-db`, and the
+`db-client` Pod has no egress rule to `cka-n10-api`: these flows remain denied.
 
-### Résumé de la matrice
+### Matrix summary
 
-| Source | Destination | Port conteneur | Egress source | Ingress destination |
+| Source | Destination | Container port | Source egress | Destination ingress |
 | --- | --- | --- | --- | --- |
 | `front` | `api` | 5678 | `front-egress` | `api-allow-ingress` |
 | `api-client` | `db` | 5432 | `api-client-egress` | `db-allow-ingress` |
 | `ops` | `api` | 5678 | `ops-egress` | `api-allow-ingress` |
 | `ops` | `db` | 5432 | `ops-egress` | `db-allow-ingress` |
-| tous les clients | CoreDNS | 53 UDP/TCP | règle DNS de chaque egress | — |
+| all clients | CoreDNS | 53 UDP/TCP | DNS rule of each egress | — |
 
-## Vérification
+## Verification
 
 ```bash
-# Flux autorisés (le corps de la réponse doit être "api" ou "db")
+# Allowed flows (the response body must be "api" or "db")
 kubectl -n cka-n10-front exec front -- \
   wget -q -O - -T 5 http://api.cka-n10-api.svc.cluster.local/
 kubectl -n cka-n10-api exec api-client -- \
@@ -315,13 +316,13 @@ kubectl -n cka-n10-ops exec ops -- \
 kubectl -n cka-n10-ops exec ops -- \
   wget -q -O - -T 5 http://db.cka-n10-db.svc.cluster.local/
 
-# Flux refusés (doivent expirer)
+# Denied flows (must time out)
 kubectl -n cka-n10-front exec front -- \
   wget -q -O - -T 4 http://db.cka-n10-db.svc.cluster.local/
 kubectl -n cka-n10-db exec db-client -- \
   wget -q -O - -T 4 http://api.cka-n10-api.svc.cluster.local/
 
-# DNS depuis chaque client
+# DNS from each client
 for ns_pod in cka-n10-front:front cka-n10-api:api-client \
               cka-n10-db:db-client cka-n10-ops:ops; do
   ns=${ns_pod%%:*}
@@ -329,23 +330,23 @@ for ns_pod in cka-n10-front:front cka-n10-api:api-client \
   kubectl -n "$ns" exec "$pod" -- nslookup kubernetes.default.svc.cluster.local
 done
 
-# Les default-deny sont toujours là
+# The default-deny policies are still there
 kubectl get networkpolicy -A
 ```
 
-`bash validate.sh` doit afficher uniquement des lignes `[PASS]`.
+`bash validate.sh` must print only `[PASS]` lines.
 
-## Pourquoi c'est réaliste
+## Why this is realistic
 
-- Le modèle « deny by default puis autoriser explicitement » est la base d'une
-  segmentation zero-trust : une politique oubliée d'un côté (ingress ou egress)
-  suffit à casser un flux, ce qui explique la majorité des incidents
-  NetworkPolicy en production.
-- Beaucoup d'équipes oublient que le **DNS est du trafic egress** : la panne se
-  manifeste par des timeouts applicatifs alors que les règles « métier »
-  semblent correctes.
-- Les ports d'une NetworkPolicy ciblent le port du conteneur, pas le port du
-  Service. Confondre `80` (Service `api`) et `5678` (conteneur `http-echo`) est
-  une erreur classique.
-- La sémantique ET/OU de `from` (`namespaceSelector` + `podSelector` dans une
-  même entrée = ET, entrées séparées = OU) est explicitement testée en CKA.
+- The "deny by default, then explicitly allow" model is the basis of
+  zero-trust segmentation: a policy forgotten on one side (ingress or egress)
+  is enough to break a flow, which explains the majority of
+  NetworkPolicy incidents in production.
+- Many teams forget that **DNS is egress traffic**: the outage shows up as
+  application timeouts while the "business" rules seem
+  correct.
+- NetworkPolicy ports target the container port, not the Service
+  port. Confusing `80` (the `api` Service) and `5678` (the `http-echo`
+  container) is a classic mistake.
+- The AND/OR semantics of `from` (`namespaceSelector` + `podSelector` in a
+  single entry = AND, separate entries = OR) is explicitly tested in the CKA.

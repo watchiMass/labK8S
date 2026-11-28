@@ -1,15 +1,15 @@
 # Solution — Service reachability
 
-> À lire après avoir tenté l'exercice.
+> Read this after attempting the exercise.
 
-## Symptôme
+## Symptom
 
-Le Pod `client` ne joint pas `http://web.cka-t05.svc.cluster.local/`. Les Pods
-`web` sont pourtant `Running` et `Ready`.
+The `client` Pod cannot reach `http://web.cka-t05.svc.cluster.local/`. The `web`
+Pods are however `Running` and `Ready`.
 
-## Diagnostic
+## Diagnosis
 
-### 1. Le Service existe-t-il et a-t-il des endpoints ?
+### 1. Does the Service exist and does it have endpoints?
 
 ```bash
 kubectl -n cka-t05 get service web -o wide
@@ -17,25 +17,24 @@ kubectl -n cka-t05 get endpointslices -l kubernetes.io/service-name=web
 kubectl -n cka-t05 describe service web
 ```
 
-`Endpoints: <none>` et un EndpointSlice vide indiquent que le Service ne
-sélectionne aucun Pod.
+`Endpoints: <none>` and an empty EndpointSlice indicate that the Service does not
+select any Pod.
 
-### 2. Comparer le sélecteur du Service aux labels des Pods
+### 2. Compare the Service selector with the Pod labels
 
 ```bash
 kubectl -n cka-t05 get service web -o jsonpath='{.spec.selector}'; echo
 kubectl -n cka-t05 get pods --show-labels
 ```
 
-Le Service sélectionne `app=web-frontend`, alors que les Pods portent
-`app=web`. C'est la **première panne** : le sélecteur ne correspond à aucun Pod,
-donc l'EndpointSlice reste vide et kube-proxy n'installe aucune règle vers les
-Pods.
+The Service selects `app=web-frontend`, whereas the Pods carry `app=web`. This is the **first
+fault**: the selector does not match any Pod, so the EndpointSlice remains empty and
+kube-proxy installs no rule towards the Pods.
 
-### 3. Vérifier le port une fois les endpoints présents
+### 3. Check the port once the endpoints are present
 
-Après avoir corrigé le sélecteur, le Service publie bien deux adresses, mais la
-connexion échoue encore. Comparer :
+After fixing the selector, the Service does publish two addresses, but the
+connection still fails. Compare:
 
 ```bash
 kubectl -n cka-t05 get service web -o jsonpath='{.spec.ports[0]}'; echo
@@ -43,13 +42,13 @@ kubectl -n cka-t05 get deployment web \
   -o jsonpath='{.spec.template.spec.containers[0].ports[0]}'; echo
 ```
 
-Le Service utilise `targetPort: 8080` alors que nginx écoute sur le port 80
-(`containerPort: 80`). C'est la **seconde panne** : le trafic est dirigé vers un
-port fermé sur le Pod.
+The Service uses `targetPort: 8080` whereas nginx listens on port 80
+(`containerPort: 80`). This is the **second fault**: traffic is directed to a
+closed port on the Pod.
 
-## Correction
+## Fix
 
-Corriger le Service uniquement (le Deployment et ses Pods sont sains) :
+Fix the Service only (the Deployment and its Pods are healthy):
 
 ```bash
 kubectl -n cka-t05 patch service web --type=merge -p '
@@ -63,13 +62,13 @@ spec:
 '
 ```
 
-Ou en éditant l'objet :
+Or by editing the object:
 
 ```bash
 kubectl -n cka-t05 edit service web
 ```
 
-Résultat attendu :
+Expected result:
 
 ```yaml
 spec:
@@ -82,10 +81,10 @@ spec:
       targetPort: 80
 ```
 
-Le `clusterIP` ne doit pas changer : il est enregistré dans `clusterip.txt` au
-moment du `setup.sh` et le validateur le vérifie.
+The `clusterIP` must not change: it is recorded in `clusterip.txt` at
+the time of `setup.sh` and the validator checks it.
 
-## Vérification
+## Verification
 
 ```bash
 kubectl -n cka-t05 get endpointslices -l kubernetes.io/service-name=web
@@ -93,20 +92,20 @@ kubectl -n cka-t05 exec client -- \
   curl -fsS http://web.cka-t05.svc.cluster.local/
 ```
 
-La commande `curl` doit renvoyer la page d'accueil nginx (HTTP 200). Dans le
-validateur, les deux Pods doivent apparaître comme endpoints *ready*.
+The `curl` command must return the nginx home page (HTTP 200). In the
+validator, both Pods must appear as *ready* endpoints.
 
-## Pourquoi c'est réaliste
+## Why this is realistic
 
-- Un changement de label sur le Deployment (ou une faute de frappe dans le
-  sélecteur du Service) casse silencieusement les endpoints : le Service reste
-  `ClusterIP` valide, mais `Endpoints: <none>`.
-- Un `targetPort` erroné produit exactement le même symptôme côté utilisateur
-  (timeout / connexion refusée) même avec des endpoints corrects. Il faut donc
-  vérifier **sélecteur** puis **targetPort**.
-- `kubectl get endpoints` est déprécié ; les EndpointSlices sont la source de
-  vérité dans les versions récentes, et c'est ce que consulte le validateur.
-- Modifier les labels des Pods pour correspondre au sélecteur du Service
-  « réparerait » les endpoints, mais casserait le Deployment et d'autres
-  consommateurs ; c'est interdit par l'énoncé et le validateur vérifie que le
-  Deployment n'a pas bougé.
+- A label change on the Deployment (or a typo in the
+  Service selector) silently breaks the endpoints: the Service remains
+  a valid `ClusterIP`, but `Endpoints: <none>`.
+- A wrong `targetPort` produces exactly the same symptom from the user's
+  perspective (timeout / connection refused) even with correct endpoints. You must therefore
+  check the **selector** then the **targetPort**.
+- `kubectl get endpoints` is deprecated; EndpointSlices are the source of
+  truth in recent versions, and that is what the validator consults.
+- Modifying the Pod labels to match the Service selector
+  "would repair" the endpoints, but would break the Deployment and other
+  consumers; this is forbidden by the task statement and the validator checks that the
+  Deployment has not moved.

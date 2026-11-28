@@ -28,9 +28,10 @@ SERIES_TITLES = {
     "architecture": "Cluster Architecture, Installation & Configuration (25%)",
     "networking": "Services & Networking (20%)",
     "mini-exams": "Mixed mini-exams",
+    "killercoda": "Killercoda exercises (imported series)",
 }
 
-SERIES_RE = re.compile(r"^(troubleshooting|architecture|networking|mini-exams)$")
+SERIES_RE = re.compile(r"^(troubleshooting|architecture|networking|mini-exams|killercoda)$")
 SLUG_RE = re.compile(r"^[0-9a-z][a-z0-9-]+$")
 
 

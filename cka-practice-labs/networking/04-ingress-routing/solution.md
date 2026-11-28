@@ -1,11 +1,11 @@
-# Solution — Routage Ingress
+# Solution — Ingress Routing
 
-> À lire après avoir tenté l'exercice.
+> Read this after attempting the exercise.
 
-## Symptôme
+## Symptom
 
-Aucun Ingress n'existe dans `cka-n04`. Les Services `app-a` et `app-b`
-répondent à l'intérieur du cluster, mais une requête vers le contrôleur :
+No Ingress exists in `cka-n04`. The `app-a` and `app-b` Services
+respond inside the cluster, but a request to the controller:
 
 ```bash
 node_ip=$(cat nodeip.txt)
@@ -14,32 +14,32 @@ kubectl -n cka-n04 exec client -- \
   curl -sS -H 'Host: apps.example.com' "http://${node_ip}:${node_port}/a"
 ```
 
-renvoie une page `404 Not Found` du backend par défaut d'ingress-nginx. Le
-contrôleur est joignable (sinon la connexion serait refusée), mais il n'a
-aucune règle pour l'hôte `apps.example.com` et les chemins `/a` et `/b`.
+returns a `404 Not Found` page from the ingress-nginx default backend. The
+controller is reachable (otherwise the connection would be refused), but it has
+no rule for the host `apps.example.com` and the paths `/a` and `/b`.
 
-## Diagnostic
+## Diagnosis
 
-### 1. Vérifier le contrôleur et son exposition
+### 1. Verify the controller and its exposure
 
 ```bash
 kubectl -n ingress-nginx get deployment,pods,service
 kubectl -n ingress-nginx get service ingress-nginx-controller -o yaml
 ```
 
-Le Deployment `ingress-nginx-controller` est `Available`, et le Service de type
-`NodePort` expose le port HTTP 80 sur un NodePort (par exemple `30xxx`). C'est
-ce NodePort que le fichier `nodeport.txt` contient.
+The `ingress-nginx-controller` Deployment is `Available`, and the `NodePort`
+Service exposes HTTP port 80 on a NodePort (for example `30xxx`). It is
+this NodePort that the `nodeport.txt` file contains.
 
 ```bash
 kubectl get nodes -o wide
 cat nodeip.txt
 ```
 
-L'IP du fichier est l'InternalIP d'un nœud : le NodePort est ouvert sur tous
-les nœuds, donc n'importe quel nœud joignable convient.
+The IP in the file is a node's InternalIP: the NodePort is open on all
+nodes, so any reachable node will do.
 
-### 2. Vérifier les backends
+### 2. Verify the backends
 
 ```bash
 kubectl -n cka-n04 get deployments,services,endpointslices
@@ -47,33 +47,33 @@ kubectl -n cka-n04 get endpointslices -l kubernetes.io/service-name=app-a
 kubectl -n cka-n04 get endpointslices -l kubernetes.io/service-name=app-b
 ```
 
-Les deux Services ont un port 80 qui cible le port 5678 des Pods
-`http-echo`, et les EndpointSlices sont remplis. Le problème n'est donc pas
-côté Services.
+Both Services have a port 80 that targets the `http-echo` Pods' port 5678,
+and the EndpointSlices are populated. So the problem is not on the
+Services side.
 
-### 3. Vérifier les Ingress
+### 3. Verify the Ingresses
 
 ```bash
 kubectl -n cka-n04 get ingress
 kubectl -n ingress-nginx logs deployment/ingress-nginx-controller --tail=20
 ```
 
-`kubectl get ingress` ne renvoie rien. Le contrôleur répond quand même, mais
-avec son backend par défaut : c'est le comportement attendu quand aucun
-`rules[].host` ne correspond à l'en-tête `Host` de la requête.
+`kubectl get ingress` returns nothing. The controller still responds, but
+with its default backend: this is the expected behavior when no
+`rules[].host` matches the request's `Host` header.
 
-### 4. Comprendre le rôle de l'en-tête Host
+### 4. Understand the role of the Host header
 
-Le trafic arrive sur `IP:NodePort` : il n'y a pas de résolution DNS de
-`apps.example.com` impliquée. C'est l'en-tête HTTP `Host` qui porte le nom
-demandé. Le contrôleur lit cet en-tête, cherche un Ingress dont `rules[].host`
-correspond, puis applique la règle de chemin. D'où l'option `-H` de `curl` :
-elle simule un vrai client qui aurait résolu `apps.example.com` vers l'IP du
-contrôleur.
+Traffic arrives on `IP:NodePort`: there is no DNS resolution of
+`apps.example.com` involved. It is the HTTP `Host` header that carries the
+requested name. The controller reads this header, looks for an Ingress whose
+`rules[].host` matches, then applies the path rule. Hence the `-H` option of
+`curl`: it simulates a real client that would have resolved
+`apps.example.com` to the controller's IP.
 
-## Correction
+## Fix
 
-Créer l'Ingress avec une seule règle d'hôte et deux chemins :
+Create the Ingress with a single host rule and two paths:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -103,34 +103,34 @@ spec:
                   number: 80
 ```
 
-Appliquer :
+Apply:
 
 ```bash
 kubectl apply -f ingress-apps.yaml
 ```
 
-### Détails importants
+### Important details
 
-- `metadata.name: apps` et `metadata.namespace: cka-n04` : l'Ingress doit être
-  dans le même namespace que les Services qu'il référence (les backends sont
-  résolus dans le namespace de l'Ingress).
-- `spec.rules[].host: apps.example.com` : correspondance exacte avec l'en-tête
-  `Host` (sans le port). Un autre host tombe sur le backend par défaut.
-- `pathType: Prefix` : `/a` correspond à `/a`, `/a/`, `/a/foo`, etc. Le
-  contrôleur transmet le chemin d'origine au backend ; `http-echo` répond
-  `app-a` quel que soit le chemin.
-- `backend.service.name` / `port.number: 80` : référence le port **du
-  Service**, pas le port du conteneur. Le contrôleur résout ensuite le Service
-  vers ses EndpointSlices, qui pointent vers `5678`. C'est pour cela qu'il ne
-  faut pas mettre `5678` dans l'Ingress.
-- `ingressClassName: nginx` : optionnel si le contrôleur surveille aussi les
-  Ingress sans classe, mais explicite la cible et évite toute ambiguïté si
-  plusieurs contrôleurs sont installés.
+- `metadata.name: apps` and `metadata.namespace: cka-n04`: the Ingress must be
+  in the same namespace as the Services it references (backends are
+  resolved in the Ingress namespace).
+- `spec.rules[].host: apps.example.com`: exact match with the `Host` header
+  (without the port). Any other host falls through to the default backend.
+- `pathType: Prefix`: `/a` matches `/a`, `/a/`, `/a/foo`, etc. The
+  controller forwards the original path to the backend; `http-echo` responds
+  `app-a` regardless of the path.
+- `backend.service.name` / `port.number: 80`: references the port **of the
+  Service**, not the container port. The controller then resolves the Service
+  to its EndpointSlices, which point to `5678`. That is why you must not put
+  `5678` in the Ingress.
+- `ingressClassName: nginx`: optional if the controller also watches
+  Ingresses without a class, but it makes the target explicit and avoids any
+  ambiguity if multiple controllers are installed.
 
-Aucune modification des Services ou des Deployments n'est nécessaire : tout le
-routage se fait au niveau du contrôleur.
+No modification of the Services or Deployments is necessary: all the
+routing happens at the controller level.
 
-## Vérification
+## Verification
 
 ```bash
 kubectl -n cka-n04 describe ingress apps
@@ -144,31 +144,31 @@ kubectl -n cka-n04 exec client -- \
   curl -fsS -H 'Host: apps.example.com' "http://${node_ip}:${node_port}/b"
 ```
 
-Attendu : `app-a` pour `/a` et `app-b` pour `/b`. `describe ingress` doit
-montrer la règle `apps.example.com`, les deux chemins `Prefix` et les Services
-`app-a`/`app-b` avec leurs EndpointSlices.
+Expected: `app-a` for `/a` and `app-b` for `/b`. `describe ingress` must
+show the `apps.example.com` rule, the two `Prefix` paths, and the
+`app-a`/`app-b` Services with their EndpointSlices.
 
-Pour vérifier le rôle de l'en-tête, comparer avec :
+To verify the role of the header, compare with:
 
 ```bash
 kubectl -n cka-n04 exec client -- \
   curl -sS -o /dev/null -w '%{http_code}\n' "http://${node_ip}:${node_port}/a"
 ```
 
-Sans `Host`, le contrôleur renvoie `404` : la requête ne correspond à aucune
-règle.
+Without `Host`, the controller returns `404`: the request matches no
+rule.
 
-## Pourquoi c'est réaliste
+## Why this is realistic
 
-- Exposer plusieurs applications derrière un seul point d'entrée HTTP, avec
-  routage par nom d'hôte et par chemin, est le cas d'usage le plus courant
-  d'un Ingress.
-- Le symptôme « le contrôleur répond mais renvoie 404 » est typique d'un
-  Ingress absent, d'un host mal orthographié ou d'un backend qui ne correspond
-  pas à un Service existant.
-- La confusion entre port du Service (80) et port du conteneur (5678) est une
-  erreur fréquente : l'Ingress ne connaît que les Services et leurs
+- Exposing multiple applications behind a single HTTP entry point, with
+  routing by host name and by path, is the most common use case
+  of an Ingress.
+- The symptom "the controller responds but returns 404" is typical of a
+  missing Ingress, a misspelled host, or a backend that does not match
+  an existing Service.
+- Confusing the Service port (80) with the container port (5678) is a
+  common mistake: the Ingress only knows about Services and their
   EndpointSlices.
-- En production, on utiliserait un nom DNS réel et un LoadBalancer devant le
-  contrôleur plutôt qu'un NodePort, mais le mécanisme de routage interne reste
-  identique.
+- In production, you would use a real DNS name and a LoadBalancer in front of
+  the controller rather than a NodePort, but the internal routing mechanism
+  remains identical.

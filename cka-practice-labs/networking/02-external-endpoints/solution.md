@@ -1,23 +1,22 @@
-# Solution — Endpoints externes
+# Solution — External Endpoints
 
-> À lire après avoir tenté l'exercice.
+> Read this after attempting the exercise.
 
-## Symptôme
+## Symptom
 
-Le Service `external-api` n'existe pas dans `cka-n02`. Depuis le Pod
-`client` :
+The `external-api` Service does not exist in `cka-n02`. From the `client` Pod:
 
 ```bash
 kubectl -n cka-n02 exec client -- curl -sS --max-time 5 \
   http://external-api.cka-n02.svc.cluster.local/
 ```
 
-échoue sur la résolution du nom. Le workload `mock-external`, lui, répond si on
-le joint directement par l'IP de son Pod (celle notée dans `target-ip.txt`).
+it fails on name resolution. The `mock-external` workload, however, responds
+when reached directly through its Pod IP (the one noted in `target-ip.txt`).
 
-## Diagnostic
+## Diagnosis
 
-### 1. État des namespaces
+### 1. State of the namespaces
 
 ```bash
 kubectl -n cka-n02 get services,endpointslices
@@ -25,31 +24,30 @@ kubectl -n cka-n02-ext get pods -o wide
 cat target-ip.txt
 ```
 
-`cka-n02` ne contient aucun Service : ni ClusterIP, ni EndpointSlice. Le Pod de
-`mock-external` est `Running` et son IP correspond à celle du fichier.
+`cka-n02` contains no Service: neither ClusterIP nor EndpointSlice. The
+`mock-external` Pod is `Running` and its IP matches the one in the file.
 
-### 2. Pourquoi un Service classique ne peut pas le sélectionner
+### 2. Why a classic Service cannot select it
 
 ```bash
 kubectl -n cka-n02-ext get pods --show-labels
 ```
 
-Un sélecteur de Service ne cherche que des Pods **dans son propre namespace**.
-Ici le workload cible est dans `cka-n02-ext`. Même avec un label identique, un
-Service de `cka-n02` ne le verrait pas. Et si le workload était un serveur
-externe (VM, base de données managée), il n'aurait de toute façon aucun label
-Kubernetes.
+A Service selector only looks for Pods **in its own namespace**. Here the
+target workload is in `cka-n02-ext`. Even with an identical label, a Service
+in `cka-n02` would not see it. And if the workload were an external server (a
+VM, a managed database), it would have no Kubernetes labels at all anyway.
 
-### 3. Vérifier qu'aucun contrôleur ne va écraser la configuration
+### 3. Verify that no controller will overwrite the configuration
 
-Un EndpointSlice n'est créé automatiquement par le contrôleur que pour un
-Service **avec** sélecteur. Un Service sans sélecteur laisse le contrôleur
-inactif : les slices que l'on écrit manuellement restent la source de vérité.
-C'est la méthode officielle pour attacher une cible non-Kubernetes.
+An EndpointSlice is created automatically by the controller only for a
+Service **with** a selector. A Service without a selector leaves the controller
+inactive: the slices we write manually remain the source of truth. This is the
+official method for attaching a non-Kubernetes target.
 
-## Correction
+## Fix
 
-### 1. Service sans sélecteur
+### 1. Service without a selector
 
 ```yaml
 apiVersion: v1
@@ -65,12 +63,12 @@ spec:
       targetPort: 80
 ```
 
-Aucun `selector` n'est déclaré. Kubernetes attribue quand même une ClusterIP et
-un nom DNS ; il ne reste plus qu'à remplir les endpoints manuellement.
+No `selector` is declared. Kubernetes still assigns a ClusterIP and
+a DNS name; all that remains is to fill in the endpoints manually.
 
-### 2. EndpointSlice manuel
+### 2. Manual EndpointSlice
 
-Remplacer l'IP par celle de `target-ip.txt` :
+Replace the IP with the one from `target-ip.txt`:
 
 ```yaml
 apiVersion: discovery.k8s.io/v1
@@ -92,27 +90,27 @@ endpoints:
       ready: true
 ```
 
-Appliquer :
+Apply:
 
 ```bash
 target_ip=$(cat target-ip.txt)
 sed "s/10.244.1.23/${target_ip}/" external-api.yaml | kubectl apply -f -
 ```
 
-Ou éditer le YAML avant de l'appliquer. Les champs importants :
+Or edit the YAML before applying it. The important fields:
 
-- `metadata.labels.kubernetes.io/service-name: external-api` : c'est ce label,
-  et non le nom de l'objet, qui rattache le slice au Service. Il doit
-  correspondre exactement au nom du Service.
-- `addressType: IPv4` : la cible est une adresse IPv4 littérale. Les autres
-  valeurs possibles sont `IPv6` et `FQDN` (pour un nom externe).
-- `endpoints[].addresses` : liste d'adresses IP (ou de noms pour `FQDN`).
-- `endpoints[].conditions.ready: true` : indique que la cible est prête et
-  qu'elle doit être utilisée par kube-proxy.
-- `ports[]` : le port sur lequel joindre la cible. Le `name` doit correspondre
-  au nom du port du Service (`http` ici) pour que les deux soient associés.
+- `metadata.labels.kubernetes.io/service-name: external-api`: it is this label,
+  not the object name, that attaches the slice to the Service. It must
+  match the Service name exactly.
+- `addressType: IPv4`: the target is a literal IPv4 address. The other
+  possible values are `IPv6` and `FQDN` (for an external name).
+- `endpoints[].addresses`: list of IP addresses (or names for `FQDN`).
+- `endpoints[].conditions.ready: true`: indicates that the target is ready and
+  should be used by kube-proxy.
+- `ports[]`: the port on which to reach the target. The `name` must match
+  the Service port name (`http` here) so that the two are associated.
 
-### 3. Vérifier le résultat
+### 3. Check the result
 
 ```bash
 kubectl -n cka-n02 get service external-api -o yaml
@@ -120,10 +118,10 @@ kubectl -n cka-n02 get endpointslices \
   -l kubernetes.io/service-name=external-api -o yaml
 ```
 
-Le Service doit avoir un `spec.clusterIP` mais pas de `spec.selector`. Le slice
-doit afficher l'IP cible et un port 80 prêt.
+The Service must have a `spec.clusterIP` but no `spec.selector`. The slice
+must show the target IP and a ready port 80.
 
-## Vérification
+## Verification
 
 ```bash
 kubectl -n cka-n02 get endpointslices \
@@ -134,22 +132,22 @@ kubectl -n cka-n02 exec client -- \
   http://external-api.cka-n02.svc.cluster.local/
 ```
 
-Attendu : HTTP `200` et la page d'accueil nginx. kube-proxy a programmé une
-règle vers l'adresse de l'EndpointSlice ; le trafic vers la ClusterIP est
-redirigé vers l'IP externe sur le port 80.
+Expected: HTTP `200` and the nginx welcome page. kube-proxy has programmed a
+rule to the EndpointSlice address; traffic to the ClusterIP is
+redirected to the external IP on port 80.
 
-## Pourquoi c'est réaliste
+## Why this is realistic
 
-- C'est la façon standard d'exposer une base de données managée, une VM
-  legacy, un service d'un autre cluster ou un serveur en cours de migration
-  sous un nom DNS Kubernetes stable.
-- Le Service sans sélecteur permet aussi de garder le même nom et la même
-  ClusterIP pendant une migration : on bascule progressivement les adresses de
-  l'EndpointSlice (par exemple vers un nouveau cluster) sans changer le code
-  des applications.
-- Les anciens objets `Endpoints` permettaient déjà cela, mais ils sont
-  dépréciés au profit des EndpointSlices, qui gèrent mieux le multi-adresses,
-  le multi-ports et l'IPv6.
-- Point de vigilance : l'IP externe peut changer. Si la cible est un Pod,
-  l'EndpointSlice devra être mis à jour à chaque redémarrage ; pour un serveur
-  stable, on préférera `addressType: FQDN` avec un nom DNS.
+- This is the standard way to expose a managed database, a legacy VM,
+  a service from another cluster, or a server being migrated
+  under a stable Kubernetes DNS name.
+- The selector-less Service also lets you keep the same name and the same
+  ClusterIP during a migration: you progressively switch the addresses of the
+  EndpointSlice (for example to a new cluster) without changing the application
+  code.
+- The older `Endpoints` objects already allowed this, but they are
+  deprecated in favor of EndpointSlices, which handle multi-address,
+  multi-port, and IPv6 better.
+- Watch out: the external IP can change. If the target is a Pod,
+  the EndpointSlice will have to be updated on every restart; for a stable
+  server, prefer `addressType: FQDN` with a DNS name.

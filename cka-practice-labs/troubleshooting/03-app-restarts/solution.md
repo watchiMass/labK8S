@@ -1,17 +1,17 @@
 # Solution — Orders API restart loop
 
-> À lire après avoir tenté l'exercice.
+> Read this after attempting the exercise.
 
-## Symptôme
+## Symptom
 
-Le Pod du Deployment `orders-api` (namespace `cka-t03`) redémarre en boucle :
-`kubectl get pods` affiche des redémarrages croissants et l'état
-`CrashLoopBackOff`. Le Deployment n'a aucun réplica prêt, alors que le Pod est
-bien planifié et que l'image `busybox:1.36` est disponible.
+The Pod of the `orders-api` Deployment (`cka-t03` namespace) restarts in a loop:
+`kubectl get pods` shows increasing restart counts and the
+`CrashLoopBackOff` state. The Deployment has no ready replica, even though the Pod is
+properly scheduled and the `busybox:1.36` image is available.
 
-## Diagnostic
+## Diagnosis
 
-### 1. Lire les logs du conteneur
+### 1. Read the container logs
 
 ```bash
 kubectl -n cka-t03 get pods
@@ -19,18 +19,18 @@ kubectl -n cka-t03 logs deployment/orders-api
 kubectl -n cka-t03 logs deployment/orders-api --previous
 ```
 
-La sortie montre immédiatement :
+The output immediately shows:
 
 ```text
 ERROR: /etc/orders/app.conf is missing
 ```
 
-Le script démarre, ne trouve pas le fichier attendu, affiche l'erreur et sort
-avec le code 1. Comme `restartPolicy` vaut `Always` (valeur par défaut d'un
-Pod de Deployment), kubelet redémarre le conteneur, qui échoue à nouveau : le
-délai de backoff augmente progressivement jusqu'à `CrashLoopBackOff`.
+The script starts, does not find the expected file, prints the error and exits
+with code 1. Since `restartPolicy` is `Always` (the default value for a
+Deployment Pod), the kubelet restarts the container, which fails again: the
+backoff delay increases progressively up to `CrashLoopBackOff`.
 
-### 2. Comprendre le montage du volume
+### 2. Understand the volume mount
 
 ```bash
 kubectl -n cka-t03 describe deployment orders-api
@@ -39,32 +39,32 @@ kubectl -n cka-t03 get pod -l app=orders-api \
 kubectl -n cka-t03 get configmap orders-config -o yaml
 ```
 
-On constate :
+We see:
 
-- le ConfigMap `orders-config` est monté **en entier** sur `/etc/orders` ;
-- la commande teste `/etc/orders/app.conf` ;
-- le ConfigMap ne contient qu'une clé : `application.conf`.
+- the `orders-config` ConfigMap is mounted **as a whole** on `/etc/orders`;
+- the command tests `/etc/orders/app.conf`;
+- the ConfigMap contains only one key: `application.conf`.
 
-Lorsqu'un ConfigMap est monté comme volume, **chaque clé devient un fichier du
-même nom** dans le répertoire de montage. Ici le fichier réellement créé est
-`/etc/orders/application.conf`. Le fichier `/etc/orders/app.conf` n'existe donc
-pas, d'où l'échec du `test -f`.
+When a ConfigMap is mounted as a volume, **each key becomes a file of the
+same name** in the mount directory. Here the file actually created is
+`/etc/orders/application.conf`. The file `/etc/orders/app.conf` therefore does not
+exist, hence the failure of `test -f`.
 
-Le contenu du ConfigMap est correct (`application.conf: mode=production`) et
-l'énoncé interdit de le modifier. Le problème est dans le Deployment : le nom
-attendu (`app.conf`) ne correspond pas à la clé (`application.conf`).
+The ConfigMap content is correct (`application.conf: mode=production`) and
+the task forbids modifying it. The problem is in the Deployment: the expected
+name (`app.conf`) does not match the key (`application.conf`).
 
-## Correction
+## Fix
 
-Deux corrections valides, à appliquer au Deployment uniquement.
+Two valid fixes, to be applied to the Deployment only.
 
-### Option A — adapter la commande au nom réel du fichier
+### Option A — adapt the command to the real file name
 
 ```bash
 kubectl -n cka-t03 edit deployment orders-api
 ```
 
-Remplacer `app.conf` par `application.conf` dans la commande :
+Replace `app.conf` with `application.conf` in the command:
 
 ```yaml
           command:
@@ -76,10 +76,10 @@ Remplacer `app.conf` par `application.conf` dans la commande :
               exec sleep 3600
 ```
 
-### Option B — projeter la clé sous le nom attendu
+### Option B — project the key under the expected name
 
-Conserver la commande d'origine et ajouter une entrée `items` au volume, qui
-renomme la clé `application.conf` en fichier `app.conf` :
+Keep the original command and add an `items` entry to the volume, which
+renames the `application.conf` key to the file `app.conf`:
 
 ```yaml
       volumes:
@@ -91,14 +91,14 @@ renomme la clé `application.conf` en fichier `app.conf` :
                 path: app.conf
 ```
 
-Le montage reste sur `/etc/orders`, et `/etc/orders/app.conf` existe alors.
-Attention : dès qu'on utilise `items`, seules les clés listées sont projetées ;
-c'est ici sans conséquence car le ConfigMap n'a qu'une clé.
+The mount stays on `/etc/orders`, and `/etc/orders/app.conf` then exists.
+Note: as soon as `items` is used, only the listed keys are projected;
+this is harmless here because the ConfigMap has only one key.
 
-Toute modification du `spec.template` déclenche un nouveau ReplicaSet et un
-rollout automatique ; l'ancien Pod en échec est remplacé.
+Any modification of `spec.template` triggers a new ReplicaSet and an
+automatic rollout; the old failing Pod is replaced.
 
-## Vérification
+## Verification
 
 ```bash
 kubectl -n cka-t03 rollout status deployment/orders-api
@@ -107,24 +107,24 @@ kubectl -n cka-t03 logs deployment/orders-api
 bash validate.sh
 ```
 
-Résultat attendu :
+Expected result:
 
-- le Deployment affiche `1/1` réplica prêt ;
-- le Pod est `Running` et `Ready` ;
-- les logs contiennent `orders-api started` ;
-- aucun Pod n'est en `CrashLoopBackOff` ;
-- le ConfigMap `orders-config` n'a pas changé
+- the Deployment shows `1/1` ready replica;
+- the Pod is `Running` and `Ready`;
+- the logs contain `orders-api started`;
+- no Pod is in `CrashLoopBackOff`;
+- the `orders-config` ConfigMap has not changed
   (`application.conf` = `mode=production`).
 
-## Pourquoi c'est réaliste
+## Why this is realistic
 
-- Le montage d'un ConfigMap/Secret en volume projette les clés comme des
-  fichiers : renommer une clé ou s'attendre à un autre nom de fichier est une
-  erreur très fréquente lors d'une migration de configuration.
-- Le code applicatif échoue au démarrage avec un message explicite, mais le
-  symptôme visible côté Kubernetes (`CrashLoopBackOff`) ne dit rien du nom de
-  fichier : il faut lire les logs.
-- Les deux corrections illustrent deux approches courantes : adapter le
-  consommateur, ou adapter la projection via `items` sans toucher au
-  ConfigMap — ce qui est souvent imposé quand la configuration est partagée
-  entre plusieurs applications.
+- Mounting a ConfigMap/Secret as a volume projects keys as
+  files: renaming a key or expecting a different file name is a
+  very common mistake during a configuration migration.
+- The application code fails at startup with an explicit message, but the
+  symptom visible from Kubernetes (`CrashLoopBackOff`) says nothing about the file
+  name: you have to read the logs.
+- The two fixes illustrate two common approaches: adapt the
+  consumer, or adapt the projection via `items` without touching the
+  ConfigMap — which is often required when the configuration is shared
+  between several applications.

@@ -1,31 +1,31 @@
 # Solution — Ingress policy
 
-> À lire après avoir tenté l'exercice.
+> Read this after attempting the exercise.
 
-## Symptôme
+## Symptom
 
-Aucun Pod ne parvient à joindre `http://api.cka-n05.svc.cluster.local/`, ni
-depuis `frontend`, ni depuis `monitor`. Même les Pods du namespace `cka-n05`
-qui devraient être légitimes sont bloqués : la politique `default-deny`
-isole toutes les Pods du namespace pour le trafic entrant.
+No Pod can reach `http://api.cka-n05.svc.cluster.local/`, neither
+from `frontend` nor from `monitor`. Even the Pods in the `cka-n05` namespace
+that should be legitimate are blocked: the `default-deny` policy
+isolates all Pods in the namespace for inbound traffic.
 
-## Diagnostic
+## Diagnosis
 
-### 1. Lister les politiques en place
+### 1. List the policies in place
 
 ```bash
 kubectl -n cka-n05 get networkpolicy
 kubectl -n cka-n05 describe networkpolicy default-deny
 ```
 
-`default-deny` a `podSelector: {}` (tous les Pods du namespace) et
-`policyTypes: [Ingress]` avec `ingress: []`. Une politique dont la liste
-`ingress` est vide refuse **tout** trafic entrant : les politiques
-NetworkPolicy sont additives et le refus par défaut s'applique dès qu'une
-politique sélectionne un Pod. Il n'existe aucune autre politique qui
-autoriserait quoi que ce soit.
+`default-deny` has `podSelector: {}` (all Pods in the namespace) and
+`policyTypes: [Ingress]` with `ingress: []`. A policy whose
+`ingress` list is empty denies **all** inbound traffic: NetworkPolicy policies
+are additive, and the default deny applies as soon as a
+policy selects a Pod. There is no other policy that
+would allow anything.
 
-### 2. Vérifier les labels réellement portés
+### 2. Verify the labels actually carried
 
 ```bash
 kubectl -n cka-n05 get pods --show-labels
@@ -33,13 +33,13 @@ kubectl -n cka-n05-mon get pods --show-labels
 kubectl get namespace cka-n05-mon --show-labels
 ```
 
-- Le Pod `api` (créé par le Deployment) porte `app=api`.
-- `frontend` porte `role=frontend`, `other` porte `role=other`.
-- `monitor` porte `access=monitoring`, `intruder` porte `access=none`.
-- Le namespace `cka-n05-mon` porte le label `access=monitoring` (mais
-  `intruder` ne porte pas le label de Pod correspondant).
+- The `api` Pod (created by the Deployment) carries `app=api`.
+- `frontend` carries `role=frontend`, `other` carries `role=other`.
+- `monitor` carries `access=monitoring`, `intruder` carries `access=none`.
+- The `cka-n05-mon` namespace carries the label `access=monitoring` (but
+  `intruder` does not carry the corresponding Pod label).
 
-### 3. Vérifier le port réel du conteneur
+### 3. Verify the actual container port
 
 ```bash
 kubectl -n cka-n05 get deployment api \
@@ -47,14 +47,14 @@ kubectl -n cka-n05 get deployment api \
 kubectl -n cka-n05 get service api -o jsonpath='{.spec.ports[0]}'; echo
 ```
 
-Le Service expose le port 80 et cible `5678`. Une NetworkPolicy filtre sur le
-**port du conteneur** (5678), pas sur le port du Service (80) : c'est `5678`
-qu'il faut autoriser.
+The Service exposes port 80 and targets `5678`. A NetworkPolicy filters on the
+**container port** (5678), not the Service port (80): it is `5678` that must be
+allowed.
 
-## Correction
+## Fix
 
-Créer une seule politique `api-allow` qui sélectionne les Pods `api` et
-autorise deux sources distinctes en entrée :
+Create a single `api-allow` policy that selects the `api` Pods and
+allows two distinct sources for inbound traffic:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -88,58 +88,57 @@ spec:
 kubectl apply -f api-allow.yaml
 ```
 
-Points clés de la sémantique :
+Key points of the semantics:
 
-- Dans **un même élément** de la liste `from`, `podSelector` et
-  `namespaceSelector` sont combinés par **ET**. L'élément
+- Within **a single element** of the `from` list, `podSelector` and
+  `namespaceSelector` are combined with **AND**. The element
   `namespaceSelector: access=monitoring` + `podSelector: access=monitoring`
-  n'autorise donc que les Pods `access=monitoring` situés dans un namespace
-  `access=monitoring`. `intruder` (`access=none`) est exclu.
-- Les éléments **distincts** de `from` sont combinés par **OU**. Le
-  `podSelector: role=frontend` seul s'applique au namespace de la politique,
-  donc uniquement aux Pods `cka-n05` : `frontend` est autorisé, `other` non.
-- Les ports se réfèrent au port du conteneur (`5678`), pas au port du Service.
-- `default-deny` n'est pas supprimée : les politiques s'additionnent, le
-  trafic est autorisé si **au moins une** politique l'autorise.
+  therefore only allows `access=monitoring` Pods located in a namespace
+  `access=monitoring`. `intruder` (`access=none`) is excluded.
+- The **distinct** elements of `from` are combined with **OR**. The
+  `podSelector: role=frontend` alone applies to the policy's namespace,
+  so only to the `cka-n05` Pods: `frontend` is allowed, `other` is not.
+- The ports refer to the container port (`5678`), not the Service port.
+- `default-deny` is not deleted: policies add up, and traffic is allowed if
+  **at least one** policy allows it.
 
-## Vérification
+## Verification
 
 ```bash
-# Autorisé : doit renvoyer "api"
+# Allowed: must return "api"
 kubectl -n cka-n05 exec frontend -- \
   wget -q -O - -T 5 http://api.cka-n05.svc.cluster.local/
 
-# Autorisé : doit renvoyer "api"
+# Allowed: must return "api"
 kubectl -n cka-n05-mon exec monitor -- \
   wget -q -O - -T 5 http://api.cka-n05.svc.cluster.local/
 
-# Refusé : doit expirer
+# Denied: must time out
 kubectl -n cka-n05 exec other -- \
   wget -q -O /dev/null -T 5 http://api.cka-n05.svc.cluster.local/
 
-# Refusé : doit expirer
+# Denied: must time out
 kubectl -n cka-n05-mon exec intruder -- \
   wget -q -O /dev/null -T 5 http://api.cka-n05.svc.cluster.local/
 ```
 
-Contrôle final de la politique :
+Final policy check:
 
 ```bash
 kubectl -n cka-n05 get networkpolicy
 ```
 
-`api-allow` et `default-deny` doivent toutes deux être présentes.
+Both `api-allow` and `default-deny` must be present.
 
-## Pourquoi c'est réaliste
+## Why this is realistic
 
-- En multi-tenant, on garde une politique de refus par défaut et on ouvre
-  explicitement le strict nécessaire. La distinction ET/OU entre
-  `namespaceSelector` et `podSelector` est l'un des pièges classiques de
-  l'examen : un `namespaceSelector` seul ouvrirait le namespace entier, alors
-  qu'ici seul le Pod `monitor` doit passer.
-- Filtrer sur le port du conteneur (et non celui du Service) est également une
-  erreur fréquente : la politique est évaluée au niveau du Pod, après la
-  traduction du Service.
-- La vérification par le comportement (requête autorisée/refusée) est
-  préférable à la simple inspection du YAML : elle prouve que le CNI applique
-  réellement la politique.
+- In a multi-tenant setup, you keep a default-deny policy and explicitly open
+  only the strict minimum needed. The AND/OR distinction between
+  `namespaceSelector` and `podSelector` is one of the classic exam
+  pitfalls: a `namespaceSelector` alone would open the entire namespace, whereas
+  here only the `monitor` Pod should get through.
+- Filtering on the container port (not the Service port) is also a
+  common mistake: the policy is evaluated at the Pod level, after the
+  Service translation.
+- Verifying by behavior (request allowed/denied) is preferable to simply
+  inspecting the YAML: it proves that the CNI actually enforces the policy.

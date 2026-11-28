@@ -1,29 +1,29 @@
-# Solution — Sauvegarde et restauration etcd
+# Solution — etcd backup and restore
 
-> À lire après avoir tenté l'exercice.
+> Read this after attempting the exercise.
 
-## Symptôme
+## Symptom
 
-Le ConfigMap `restore-marker` a été supprimé du namespace `cka-a06`. Aucune
-sauvegarde Kubernetes classique ne peut le recréer : il faut restaurer l'état
-complet d'etcd à partir d'un snapshot. À la fin, le ConfigMap doit réapparaître
-avec `value=42`, et le control plane doit rester sain.
+The ConfigMap `restore-marker` has been deleted from the namespace `cka-a06`. No
+classic Kubernetes backup can recreate it: you must restore the
+complete state of etcd from a snapshot. At the end, the ConfigMap must reappear
+with `value=42`, and the control plane must stay healthy.
 
-## Diagnostic
+## Diagnosis
 
-### 1. Localiser etcd et son répertoire de données
+### 1. Locate etcd and its data directory
 
 ```bash
 kubectl -n kube-system get pods -l component=etcd -o wide
 sudo grep -nE -- '--data-dir|mountPath|path:' /etc/kubernetes/manifests/etcd.yaml
 ```
 
-On retrouve le Pod statique `etcd-<control-plane>`, l'argument
-`--data-dir=/var/lib/etcd` et le `hostPath` `/var/lib/etcd` monté dans le
-conteneur. etcd est un **static Pod** : c'est le kubelet qui le démarre à
-partir des fichiers de `/etc/kubernetes/manifests/`.
+We find the static Pod `etcd-<control-plane>`, the argument
+`--data-dir=/var/lib/etcd` and the `hostPath` `/var/lib/etcd` mounted into the
+container. etcd is a **static Pod**: it is the kubelet that starts it
+from the files in `/etc/kubernetes/manifests/`.
 
-### 2. Vérifier la santé d'etcd et l'accès client
+### 2. Check etcd health and client access
 
 ```bash
 TOOLS="$(cd ../.. && pwd)/tools"
@@ -37,24 +37,24 @@ sudo "$ETCDCTL" --endpoints=https://127.0.0.1:2379 \
   endpoint health
 ```
 
-Le chemin exact des binaires est affiché par `setup.sh`. Les certificats sous
-`/etc/kubernetes/pki/etcd/` sont en `0600 root` : les commandes etcd doivent
-donc tourner avec `sudo`.
+The exact path of the binaries is displayed by `setup.sh`. The certificates under
+`/etc/kubernetes/pki/etcd/` are `0600 root`: the etcd commands must
+therefore run with `sudo`.
 
-### 3. Constater l'absence du ConfigMap
+### 3. Observe the absence of the ConfigMap
 
 ```bash
 kubectl -n cka-a06 get configmap restore-marker
 kubectl -n cka-a06 get configmaps
 ```
 
-`NotFound` est attendu : c'est cet état que le snapshot doit annuler.
+`NotFound` is expected: it is this state that the snapshot must undo.
 
-## Correction
+## Fix
 
-### 1. Prendre le snapshot
+### 1. Take the snapshot
 
-Toujours avant de supprimer quoi que ce soit :
+Always before deleting anything:
 
 ```bash
 sudo "$ETCDCTL" --endpoints=https://127.0.0.1:2379 \
@@ -67,24 +67,24 @@ sudo chown "$(id -un):$(id -gn)" etcd-backup.db
 "$ETCDUTL" snapshot status etcd-backup.db
 ```
 
-`snapshot status` affiche notamment le hash, la révision et le nombre de clés.
-Le `chown` n'est pas obligatoire pour la restauration, mais il permet de
-relire/valider le fichier sans `sudo`.
+`snapshot status` shows in particular the hash, the revision and the number of keys.
+The `chown` is not mandatory for the restore, but it lets you
+re-read/validate the file without `sudo`.
 
-### 2. Supprimer le ConfigMap
+### 2. Delete the ConfigMap
 
 ```bash
 kubectl -n cka-a06 delete configmap restore-marker
 kubectl -n cka-a06 get configmap restore-marker   # NotFound
 ```
 
-Cette suppression est volontairement écrite dans etcd : c'est elle que la
-restauration doit effacer.
+This deletion is deliberately written into etcd: it is what the
+restore must erase.
 
-### 3. Arrêter l'apiserver puis etcd
+### 3. Stop the apiserver then etcd
 
-On sort les manifests du répertoire surveillé par le kubelet. Le kubelet
-supprime alors les static Pods correspondants.
+We move the manifests out of the directory watched by the kubelet. The kubelet
+then deletes the corresponding static Pods.
 
 ```bash
 sudo mv /etc/kubernetes/manifests/kube-apiserver.yaml /tmp/
@@ -92,31 +92,31 @@ sudo mv /etc/kubernetes/manifests/etcd.yaml /tmp/
 sleep 10
 ```
 
-Pourquoi l'apiserver d'abord ? Tant qu'il tourne, il peut écrire dans etcd.
-Pendant une restauration, on veut un état figé, sans écriture concurrente :
-sinon les données restaurées et les écritures récentes se mélangent et le
-résultat n'est plus cohérent (risque de « split-brain » applicatif).
+Why the apiserver first? As long as it runs, it can write to etcd.
+During a restore, we want a frozen state, without concurrent writes:
+otherwise the restored data and the recent writes mix and the
+result is no longer consistent (risk of application "split-brain").
 
-### 4. Restaurer le snapshot dans un nouveau répertoire
+### 4. Restore the snapshot into a new directory
 
 ```bash
 sudo "$ETCDUTL" snapshot restore "$(pwd)/etcd-backup.db" \
   --data-dir /var/lib/etcd-restore
 ```
 
-`etcdutl snapshot restore` **doit** écrire dans un répertoire neuf. Il refuse
-d'écrire par-dessus un répertoire de données existant, car il reconstruit les
-fichiers BoltDB et le WAL à partir du snapshot. Le répertoire original
-`/var/lib/etcd` reste intact : c'est notre filet de sécurité.
+`etcdutl snapshot restore` **must** write to a fresh directory. It refuses
+to write over an existing data directory, because it rebuilds the
+BoltDB files and the WAL from the snapshot. The original directory
+`/var/lib/etcd` stays intact: it is our safety net.
 
-### 5. Pointer le manifest etcd vers le nouveau répertoire
+### 5. Point the etcd manifest to the new directory
 
 ```bash
 sudo sed -i 's#/var/lib/etcd#/var/lib/etcd-restore#g' /tmp/etcd.yaml
 sudo grep -nE -- '--data-dir|mountPath|path:' /tmp/etcd.yaml
 ```
 
-La substitution touche les trois endroits cohérents du manifest :
+The substitution touches the three consistent places in the manifest:
 
 ```yaml
 - --data-dir=/var/lib/etcd-restore
@@ -128,10 +128,10 @@ La substitution touche les trois endroits cohérents du manifest :
       path: /var/lib/etcd-restore
 ```
 
-Modifier seulement `--data-dir` ne suffit pas : le `hostPath` continuerait de
-monter l'ancien répertoire dans le conteneur.
+Modifying only `--data-dir` is not enough: the `hostPath` would continue to
+mount the old directory into the container.
 
-### 6. Redémarrer etcd, puis l'apiserver
+### 6. Restart etcd, then the apiserver
 
 ```bash
 sudo mv /tmp/etcd.yaml /etc/kubernetes/manifests/etcd.yaml
@@ -139,24 +139,24 @@ sleep 15
 sudo mv /tmp/kube-apiserver.yaml /etc/kubernetes/manifests/kube-apiserver.yaml
 ```
 
-Le kubelet recrée les Pods dès que les manifests réapparaissent. etcd doit
-être opérationnel avant l'apiserver, sinon ce dernier boucle en erreur de
-connexion. On peut suivre le démarrage avec :
+The kubelet recreates the Pods as soon as the manifests reappear. etcd must
+be operational before the apiserver, otherwise the latter loops on a connection
+error. You can follow the startup with:
 
 ```bash
 kubectl -n kube-system get pods -l component=etcd -w
 sudo journalctl -u kubelet -n 50 --no-pager
 ```
 
-### 7. Attendre l'API
+### 7. Wait for the API
 
 ```bash
 kubectl get --raw=/readyz
 ```
 
-Tant que l'apiserver redémarre, la commande peut échouer quelques secondes.
+While the apiserver is restarting, the command may fail for a few seconds.
 
-## Vérification
+## Verification
 
 ```bash
 kubectl -n cka-a06 get configmap restore-marker -o jsonpath='{.data.value}'; echo
@@ -167,28 +167,28 @@ kubectl get --raw=/readyz && echo
 "$ETCDUTL" snapshot status etcd-backup.db
 ```
 
-Attendu :
+Expected:
 
-- `42` pour `data.value` ;
-- namespace et ConfigMap présents ;
-- Pods `etcd` et `kube-apiserver` `Running` et `Ready` ;
-- `/readyz` renvoie `ok` ;
-- le snapshot est lisible par `etcdutl`.
+- `42` for `data.value`;
+- namespace and ConfigMap present;
+- `etcd` and `kube-apiserver` Pods `Running` and `Ready`;
+- `/readyz` returns `ok`;
+- the snapshot is readable by `etcdutl`.
 
-## Pourquoi c'est réaliste
+## Why this is realistic
 
-- etcd est l'unique source de vérité du cluster. Une suppression accidentelle
-  d'objet, une corruption ou un disque perdu se répare par restauration d'un
-  snapshot, pas par `kubectl apply`.
-- La restauration etcd est **globale** : elle ramène tous les objets à la
-  révision du snapshot. C'est pour cela qu'on la pratique sur un cluster
-  isolé ou après avoir arrêté les contrôleurs qui écrivent.
-- La restauration se fait toujours vers un **nouveau** répertoire de données,
-  puis on modifie le `hostPath` et `--data-dir` du static Pod. C'est un piège
-  classique de l'examen : oublier le `hostPath` donne un etcd qui démarre mais
-  relit les anciennes données.
-- Arrêter l'apiserver avant etcd évite des écritures pendant l'opération et
-  empêche l'apiserver de servir un état incohérent après le basculement.
-- Les manifests statiques sont la seule façon de piloter les composants du
-  control plane dans un cluster kubeadm : les déplacer hors du répertoire est
-  l'équivalent d'un `systemctl stop`, et les remettre est un `start`.
+- etcd is the single source of truth of the cluster. An accidental deletion
+  of an object, a corruption or a lost disk is fixed by restoring a
+  snapshot, not by `kubectl apply`.
+- The etcd restore is **global**: it brings all objects back to the
+  revision of the snapshot. That is why you do it on an isolated cluster
+  or after stopping the controllers that write.
+- The restore is always done to a **new** data directory,
+  then you modify the `hostPath` and `--data-dir` of the static Pod. It is a classic
+  exam trap: forgetting the `hostPath` gives an etcd that starts but
+  rereads the old data.
+- Stopping the apiserver before etcd avoids writes during the operation and
+  prevents the apiserver from serving an inconsistent state after the switchover.
+- The static manifests are the only way to drive the control plane components
+  in a kubeadm cluster: moving them out of the directory is
+  the equivalent of a `systemctl stop`, and putting them back is a `start`.

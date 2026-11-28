@@ -1,17 +1,17 @@
-# Solution — Rejoindre un nœud worker
+# Solution — Rejoining a worker node
 
-> À lire après avoir tenté l'exercice.
+> Read this after attempting the exercise.
 
-## Symptôme
+## Symptom
 
-`kubectl get nodes` ne liste plus le worker enregistré dans `node.txt`. Le
-DaemonSet `node-agent` n'a plus de Pod sur ce nœud, et le service `kubelet` y
-est arrêté. Le reste du cluster (control plane et second worker) fonctionne
-normalement.
+`kubectl get nodes` no longer lists the worker recorded in `node.txt`. The
+`node-agent` DaemonSet has no Pod on this node, and the `kubelet` service there
+is stopped. The rest of the cluster (control plane and second worker) works
+normally.
 
-## Diagnostic
+## Diagnosis
 
-### 1. Identifier le nœud cible
+### 1. Identify the target node
 
 ```bash
 cat node.txt
@@ -19,10 +19,10 @@ kubectl get nodes -o wide
 kubectl -n cka-a05 get pods -l app=node-agent -o wide
 ```
 
-Le nom lu dans `node.txt` n'apparaît pas dans `kubectl get nodes`, et aucun Pod
-`node-agent` ne porte ce `spec.nodeName`.
+The name read from `node.txt` does not appear in `kubectl get nodes`, and no
+`node-agent` Pod has this `spec.nodeName`.
 
-### 2. Vérifier l'état local du worker
+### 2. Check the local state of the worker
 
 ```bash
 NODE=$(cat node.txt)
@@ -31,24 +31,25 @@ ssh "$NODE" 'ls -l /etc/kubernetes/kubelet.conf /etc/kubernetes/pki 2>&1'
 ssh "$NODE" 'sudo journalctl -u kubelet -n 40 --no-pager'
 ```
 
-Après un `kubeadm reset`, le fichier `/etc/kubernetes/kubelet.conf`, les
-certificats du nœud et la configuration CNI ont disparu. Le kubelet n'a donc
-plus d'identité pour s'enregistrer : il ne suffit pas de le redémarrer, il faut
-refaire un `kubeadm join`. Côté API, l'objet Node a lui aussi été supprimé.
+After a `kubeadm reset`, the file `/etc/kubernetes/kubelet.conf`, the
+node certificates and the CNI configuration are gone. The kubelet therefore
+has no identity to register with: restarting it is not enough, you must
+do another `kubeadm join`. On the API side, the Node object has also been
+deleted.
 
-### 3. Vérifier qu'aucun autre nœud n'est affecté
+### 3. Verify that no other node is affected
 
 ```bash
 kubectl get nodes
 kubectl get pods -A -o wide | grep -v Running
 ```
 
-Le control plane et le second worker doivent rester `Ready` : il n'est pas
-nécessaire de recréer le cluster.
+The control plane and the second worker must remain `Ready`: there is no
+need to recreate the cluster.
 
-## Correction
+## Fix
 
-### 1. Générer une commande de jointure sur le control plane
+### 1. Generate a join command on the control plane
 
 ```bash
 NODE=$(cat node.txt)
@@ -56,37 +57,37 @@ JOIN=$(sudo kubeadm token create --print-join-command)
 echo "$JOIN"
 ```
 
-La commande produite ressemble à :
+The generated command looks like:
 
 ```text
 kubeadm join <control-plane-endpoint> --token <token> --discovery-token-ca-cert-hash sha256:<hash>
 ```
 
-`kubeadm token create` fabrique un **bootstrap token** (durée de vie 24 h par
-défaut) et `--print-join-command` ajoute l'empreinte du certificat CA du
-cluster. Cette empreinte empêche un attaquant de se faire passer pour l'API
-pendant le TLS bootstrap.
+`kubeadm token create` produces a **bootstrap token** (24h lifetime by
+default) and `--print-join-command` adds the fingerprint of the cluster CA
+certificate. This fingerprint prevents an attacker from impersonating the API
+during the TLS bootstrap.
 
-Pour un token qui n'expire pas (lab uniquement) :
+For a token that does not expire (lab only):
 
 ```bash
 sudo kubeadm token create --ttl 0 --print-join-command
 ```
 
-### 2. Exécuter la jointure sur le worker
+### 2. Run the join on the worker
 
 ```bash
 ssh "$NODE" "sudo $JOIN"
 ```
 
-Le kubelet utilise le token pour envoyer une demande de certificat (CSR) au
-control plane. kubeadm a créé le RoleBinding
-`kubeadm:kubelet-bootstrap` qui autorise ce groupe à soumettre des CSR, puis
-l'approbation automatique transforme la CSR en certificat client signé par la
-CA du cluster. Le kubelet écrit alors `/etc/kubernetes/kubelet.conf` et
-s'enregistre comme Node.
+The kubelet uses the token to send a certificate request (CSR) to the
+control plane. kubeadm created the RoleBinding
+`kubeadm:kubelet-bootstrap` that authorizes this group to submit CSRs, then
+automatic approval turns the CSR into a client certificate signed by the
+cluster CA. The kubelet then writes `/etc/kubernetes/kubelet.conf` and
+registers as a Node.
 
-Si la jointure échoue parce que le nœud se croit déjà membre :
+If the join fails because the node believes it is already a member:
 
 ```bash
 ssh "$NODE" 'sudo kubeadm reset -f'
@@ -94,17 +95,17 @@ ssh "$NODE" 'sudo rm -rf /etc/cni/net.d/*'
 ssh "$NODE" "sudo $JOIN"
 ```
 
-`kubeadm reset` supprime la configuration kubelet, les certificats du nœud,
-le répertoire `/var/lib/kubelet` et les fichiers CNI. C'est exactement l'état
-dans lequel le scénario a laissé le worker.
+`kubeadm reset` removes the kubelet configuration, the node certificates,
+the `/var/lib/kubelet` directory and the CNI files. This is exactly the state
+in which the scenario left the worker.
 
-### 3. Laisser le CNI réinstaller la configuration réseau
+### 3. Let the CNI reinstall the network configuration
 
-Le DaemonSet Cilium (déjà présent dans le cluster) programme un agent sur le
-nouveau nœud et réécrit `/etc/cni/net.d`. Le nœud passe `Ready` quand le
-kubelet peut joindre l'API et que le réseau du Pod est initialisé.
+The Cilium DaemonSet (already present in the cluster) schedules an agent on the
+new node and rewrites `/etc/cni/net.d`. The node becomes `Ready` when the
+kubelet can reach the API and the Pod network is initialized.
 
-## Vérification
+## Verification
 
 ```bash
 NODE=$(cat node.txt)
@@ -113,22 +114,22 @@ kubectl -n cka-a05 get pods -l app=node-agent -o wide
 ssh "$NODE" systemctl is-active kubelet
 ```
 
-Attendu :
+Expected:
 
-- le nœud est listé et affiche `Ready` ;
-- un Pod `node-agent` est `Running` avec `spec.nodeName` égal au nœud ;
-- `systemctl is-active kubelet` renvoie `active` ;
-- les deux autres nœuds sont toujours `Ready`.
+- the node is listed and shows `Ready`;
+- a `node-agent` Pod is `Running` with `spec.nodeName` equal to the node;
+- `systemctl is-active kubelet` returns `active`;
+- the other two nodes are still `Ready`.
 
-## Pourquoi c'est réaliste
+## Why this is realistic
 
-- En production, un worker peut être réinstallé, avoir subi une panne disque ou
-  avoir été volontairement retiré pour maintenance. On le remet dans le
-  cluster avec `kubeadm join`, sans toucher au control plane.
-- Un nœud « reset » n'a plus ni certificat client ni configuration kubelet :
-  démarrer le service ne suffit pas, il faut une nouvelle jointure TLS.
-- Les bootstrap tokens expirent (24 h par défaut). Une commande de jointure
-  gardée dans un runbook depuis la veille échoue souvent ; il faut en générer
-  une nouvelle.
-- Le hash CA fait partie du mécanisme de confiance : le kubelet refuse de
-  parler à un endpoint dont la CA ne correspond pas.
+- In production, a worker can be reinstalled, have suffered a disk failure or
+  have been deliberately removed for maintenance. You put it back into the
+  cluster with `kubeadm join`, without touching the control plane.
+- A "reset" node no longer has either a client certificate or a kubelet
+  configuration: starting the service is not enough, a new TLS join is
+  required.
+- Bootstrap tokens expire (24h by default). A join command kept in a runbook
+  from the day before often fails; you must generate a new one.
+- The CA hash is part of the trust mechanism: the kubelet refuses to
+  talk to an endpoint whose CA does not match.

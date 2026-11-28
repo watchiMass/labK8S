@@ -1,11 +1,11 @@
 # Solution — Recovery under pressure
 
-> À lire après avoir tenté le mini-examen. Les cinq incidents sont indépendants ;
-> le validateur attribue les points par tâche.
+> Read this after attempting the mini-exam. The five incidents are independent;
+> the validator awards points per task.
 
-## Tâche 1 — nœud non Ready (25 points)
+## Task 1 — Node not Ready (25 points)
 
-Le worker enregistré dans `node.txt` n'est plus Ready.
+The worker registered in `node.txt` is no longer Ready.
 
 ```bash
 NODE=$(cat node.txt)
@@ -15,35 +15,35 @@ kubectl wait node/"$NODE" --for=condition=Ready --timeout=180s
 kubectl -n cka-me01-node get pod probe -o wide
 ```
 
-Le service était arrêté **et** désactivé. `enable --now` restaure l'état
-courant et le démarrage au boot. Le Pod `probe` est épinglé au nœud : il
-démarre dès que le taint `not-ready` disparaît.
+The service was stopped **and** disabled. `enable --now` restores the current
+state and startup at boot. The `probe` Pod is pinned to the node: it
+starts as soon as the `not-ready` taint disappears.
 
-## Tâche 2 — ordonnanceur indisponible (20 points)
+## Task 2 — Scheduler unavailable (20 points)
 
-Les nouveaux Pods restent Pending. Le Pod statique `kube-scheduler` est en
-CrashLoopBackOff à cause d'un chemin de kubeconfig invalide.
+New Pods stay Pending. The static `kube-scheduler` Pod is in
+CrashLoopBackOff because of an invalid kubeconfig path.
 
 ```bash
 kubectl -n kube-system get pods -l component=kube-scheduler
 sudo crictl ps -a --name kube-scheduler --latest -q | xargs -r sudo crictl logs 2>&1 | tail
 sudo grep kubeconfig /etc/kubernetes/manifests/kube-scheduler.yaml
-# Le manifeste pointe vers /etc/kubernetes/nonexistent-scheduler.conf
+# The manifest points to /etc/kubernetes/nonexistent-scheduler.conf
 sudo sed -i 's#/etc/kubernetes/nonexistent-scheduler.conf#/etc/kubernetes/scheduler.conf#' \
   /etc/kubernetes/manifests/kube-scheduler.yaml
 kubectl -n kube-system wait --for=condition=Ready \
   pod -l component=kube-scheduler --timeout=180s
 ```
 
-Le kubelet recrée le Pod statique dès que le manifeste est corrigé ; aucun
-`kubectl apply` n'est nécessaire. `cka-me01-sched/pending` devient alors
+The kubelet recreates the static Pod as soon as the manifest is fixed; no
+`kubectl apply` is needed. `cka-me01-sched/pending` then becomes
 Ready.
 
-## Tâche 3 — Service sans réponse (20 points)
+## Task 3 — Service not responding (20 points)
 
-Deux pannes dans le Service `cka-me01-svc/web` : le sélecteur ne correspond
-pas aux labels des Pods, et le `targetPort` ne correspond pas au port du
-conteneur.
+Two faults in the `cka-me01-svc/web` Service: the selector does not match
+the Pod labels, and the `targetPort` does not match the container
+port.
 
 ```bash
 kubectl -n cka-me01-svc get service web -o yaml
@@ -54,13 +54,13 @@ kubectl -n cka-me01-svc patch service web --type=merge -p \
 kubectl -n cka-me01-svc exec client -- curl -fsS http://web.cka-me01-svc.svc.cluster.local/
 ```
 
-Ne pas modifier le Deployment : le validateur vérifie l'image et les 2
-réplicas.
+Do not modify the Deployment: the validator checks the image and the 2
+replicas.
 
-## Tâche 4 — RBAC (15 points)
+## Task 4 — RBAC (15 points)
 
-Le RoleBinding désigne un ServiceAccount qui n'existe pas (`report-run` au
-lieu de `report-runner`).
+The RoleBinding points to a ServiceAccount that does not exist (`report-run`
+instead of `report-runner`).
 
 ```bash
 kubectl -n cka-me01-rbac logs deploy/reporter --tail=20
@@ -71,14 +71,14 @@ kubectl auth can-i list pods --as=system:serviceaccount:cka-me01-rbac:report-run
 kubectl -n cka-me01-rbac logs deploy/reporter --tail=20 | grep REPORT_OK
 ```
 
-Le Role est déjà limité à `get`/`list` sur les Pods ; il ne faut pas
-l'élargir. Le validateur vérifie aussi que les Secrets restent interdits.
+The Role is already limited to `get`/`list` on Pods; it must not be
+widened. The validator also checks that Secrets remain forbidden.
 
-## Tâche 5 — stockage (20 points)
+## Task 5 — Storage (20 points)
 
-Le PVC demande 2Gi alors que le PV statique fait 1Gi : le binding est
-impossible. Le Deployment ajoute un `nodeSelector: disk=ssd` qu'aucun nœud ne
-porte.
+The PVC requests 2Gi while the static PV is 1Gi: binding is
+impossible. The Deployment adds a `nodeSelector: disk=ssd` that no node
+carries.
 
 ```bash
 kubectl -n cka-me01-storage describe pvc data
@@ -103,15 +103,15 @@ kubectl -n cka-me01-storage rollout status deploy/writer --timeout=180s
 kubectl -n cka-me01-storage exec deploy/writer -- cat /data/ready
 ```
 
-Un PVC ne peut pas être réduit : il faut le supprimer et le recréer avec 1Gi.
-Le PV `data-pv` et le Deployment `writer` ne doivent pas être supprimés ; le
-validateur vérifie la capacité du PV et l'image du Deployment.
+A PVC cannot be shrunk: it must be deleted and recreated with 1Gi.
+The `data-pv` PV and the `writer` Deployment must not be deleted; the
+validator checks the PV capacity and the Deployment image.
 
-## Barème et vérification
+## Scoring and verification
 
 ```bash
 bash validate.sh
 ```
 
-Le script affiche un score par tâche et un total sur 100. Il faut 100/100
-pour réussir le mini-examen.
+The script prints a score per task and a total out of 100. You need 100/100
+to pass the mini-exam.

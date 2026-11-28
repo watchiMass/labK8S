@@ -1,29 +1,29 @@
 # Solution — Worker runtime recovery
 
-> À lire après avoir tenté l'exercice.
+> Read this after attempting the exercise.
 
-## Symptôme
+## Symptom
 
-Le nœud enregistré dans `node.txt` est `NotReady`. Les Pods qui lui sont
-destinés, dont `probe` dans le namespace `cka-a10`, ne démarrent pas.
+The node recorded in `node.txt` is `NotReady`. The Pods intended for it,
+including `probe` in the `cka-a10` namespace, do not start.
 
 ```bash
 NODE="$(cat node.txt)"
 kubectl get node "$NODE"
 ```
 
-La colonne `STATUS` vaut `NotReady`. Tous les autres nœuds sont sains : il
-s'agit d'un problème local au worker, pas d'une panne du control plane.
+The `STATUS` column is `NotReady`. All the other nodes are healthy: this
+is a problem local to the worker, not a control plane outage.
 
-## Diagnostic
+## Diagnosis
 
-### 1. Confirmer l'état du nœud
+### 1. Confirm the node state
 
 ```bash
 kubectl describe node "$NODE" | sed -n '/Conditions/,/Addresses/p'
 ```
 
-La condition `Ready` est `False` avec la raison `KubeletNotReady` :
+The `Ready` condition is `False` with the reason `KubeletNotReady`:
 
 ```text
 Type             Status  Reason            Message
@@ -31,7 +31,7 @@ Type             Status  Reason            Message
 Ready            False   KubeletNotReady   container runtime not ready: ...
 ```
 
-### 2. Regarder les services sur le worker
+### 2. Look at the services on the worker
 
 ```bash
 ssh "$NODE"
@@ -40,24 +40,24 @@ sudo journalctl -u kubelet -n 200 --no-pager
 sudo journalctl -u containerd -n 200 --no-pager
 ```
 
-On observe que `containerd` tourne, mais que le kubelet échoue à joindre son
-runtime :
+We observe that `containerd` runs, but that the kubelet fails to reach its
+runtime:
 
 ```text
 failed to get container runtime: ... dial unix /var/run/containerd/containerd.sock.broken:
 connect: no such file or directory
 ```
 
-Le kubelet cherche donc un socket CRI qui n'existe pas.
+The kubelet is therefore looking for a CRI socket that does not exist.
 
-### 3. Inspecter les deux configurations
+### 3. Inspect both configurations
 
 ```bash
 sudo grep -n 'containerRuntimeEndpoint' /var/lib/kubelet/config.yaml
 sudo grep -n 'SystemdCgroup' /etc/containerd/config.toml
 ```
 
-Résultat après l'injection de la panne :
+Result after the fault was injected:
 
 ```text
 containerRuntimeEndpoint: unix:///var/run/containerd/containerd.sock.broken
@@ -65,28 +65,28 @@ containerRuntimeEndpoint: unix:///var/run/containerd/containerd.sock.broken
 SystemdCgroup = false
 ```
 
-Deux réglages ont été cassés lors de la tentative de mise à jour du runtime :
+Two settings were broken during the attempted runtime update:
 
-1. **Endpoint CRI du kubelet** : le suffixe `.broken` pointe vers un socket
-   inexistant. Le kubelet ne peut plus créer ni lister de conteneurs.
-2. **Driver cgroup de containerd** : `SystemdCgroup = false` fait utiliser
-   `cgroupfs` à containerd, alors que le kubelet est configuré pour `systemd`.
-   Les deux composants doivent utiliser le même driver ; sinon la gestion des
-   cgroups des Pods devient incohérente et le nœud ne reste pas stable.
+1. **Kubelet CRI endpoint**: the `.broken` suffix points to a socket
+   that does not exist. The kubelet can no longer create or list containers.
+2. **containerd cgroup driver**: `SystemdCgroup = false` makes containerd use
+   `cgroupfs`, whereas the kubelet is configured for `systemd`.
+   Both components must use the same driver; otherwise the cgroup management of
+   the Pods becomes inconsistent and the node does not stay stable.
 
-Le socket réel de containerd est `/var/run/containerd/containerd.sock`
-(éventuellement `/run/containerd/containerd.sock`, qui est le même chemin via
-le lien symbolique `/var/run`).
+The real containerd socket is `/var/run/containerd/containerd.sock`
+(possibly `/run/containerd/containerd.sock`, which is the same path via
+the `/var/run` symbolic link).
 
-## Correction
+## Fix
 
-Deux approches équivalentes sont acceptables. Dans les deux cas, il faut
-corriger **les deux** réglages, puis redémarrer containerd **avant** le kubelet.
+Two equivalent approaches are acceptable. In both cases, you must
+fix **both** settings, then restart containerd **before** the kubelet.
 
-### Option A — restaurer les sauvegardes fournies par le setup
+### Option A — restore the backups provided by the setup
 
-`setup.sh` a déposé les fichiers d'origine dans le répertoire de l'exercice,
-sur le control plane :
+`setup.sh` placed the original files in the exercise directory,
+on the control plane:
 
 ```bash
 NODE="$(cat node.txt)"
@@ -97,42 +97,42 @@ ssh "$NODE" 'sudo tee /var/lib/kubelet/config.yaml >/dev/null' \
   < kubelet-config.yaml.orig
 ```
 
-### Option B — corriger les deux fichiers à la main
+### Option B — fix both files by hand
 
 ```bash
 NODE="$(cat node.txt)"
 ssh "$NODE"
 ```
 
-Puis, sur le worker :
+Then, on the worker:
 
 ```bash
-# 1. Retrouver le socket containerd d'origine dans le kubelet
+# 1. Restore the original containerd socket in the kubelet
 sudo sed -i 's#containerd.sock.broken#containerd.sock#' /var/lib/kubelet/config.yaml
 
-# 2. Remettre le driver cgroup systemd côté containerd
+# 2. Put the systemd cgroup driver back on the containerd side
 sudo sed -i 's/SystemdCgroup = false/SystemdCgroup = true/' /etc/containerd/config.toml
 ```
 
-Vérifier le résultat :
+Check the result:
 
 ```bash
 sudo grep -n 'containerRuntimeEndpoint' /var/lib/kubelet/config.yaml
 sudo grep -n 'SystemdCgroup' /etc/containerd/config.toml
 ```
 
-### Redémarrer dans le bon ordre
+### Restart in the right order
 
 ```bash
 sudo systemctl restart containerd
 sudo systemctl restart kubelet
 ```
 
-Containerd doit être opérationnel avant que le kubelet ne se reconnecte à lui.
-Inutile de redémarrer les deux en même temps : le kubelet retenterait sa
-connexion au socket pendant que containerd redémarre.
+Containerd must be operational before the kubelet reconnects to it.
+There is no point in restarting both at the same time: the kubelet would retry
+its connection to the socket while containerd restarts.
 
-## Vérification
+## Verification
 
 ```bash
 NODE="$(cat node.txt)"
@@ -143,34 +143,34 @@ kubectl -n cka-a10 get pod probe -o wide
 kubectl -n cka-a10 get pod probe -o jsonpath='{.spec.nodeName}'; echo
 ```
 
-Attendu :
+Expected:
 
-- le nœud est `Ready` (`Ready=True`) ;
-- `containerd` et `kubelet` répondent `active` ;
-- `probe` est `Running` et son `.spec.nodeName` vaut la valeur de `node.txt` ;
-- `containerd` utilise de nouveau `SystemdCgroup = true` et le kubelet pointe
-  vers le socket containerd sans `.broken`.
+- the node is `Ready` (`Ready=True`);
+- `containerd` and `kubelet` return `active`;
+- `probe` is `Running` and its `.spec.nodeName` equals the value of `node.txt`;
+- `containerd` uses `SystemdCgroup = true` again and the kubelet points
+  to the containerd socket without `.broken`.
 
-Si le Pod `probe` était resté `Pending`, il est planifié dès que le nœud
-redevient `Ready` ; aucun redéploiement n'est nécessaire.
+If the `probe` Pod had stayed `Pending`, it is scheduled as soon as the node
+becomes `Ready` again; no redeployment is needed.
 
-## Pourquoi c'est réaliste
+## Why this is realistic
 
-- **Mise à jour de runtime** : containerd et le kubelet sont deux composants
-  distincts, avec leurs propres fichiers de configuration. Une mise à jour
-  partielle peut laisser un socket CRI erroné ou un driver cgroup différent.
-- **Endpoint CRI** : `containerRuntimeEndpoint` est l'adresse du socket CRI
-  utilisée par le kubelet. Une faute de frappe (`.broken`, mauvais chemin,
-  mauvais socket) empêche toute gestion de conteneurs, et le nœud passe
-  `NotReady` même si containerd est actif.
-- **Driver cgroup** : containerd et le kubelet doivent utiliser le même driver,
-  en pratique `systemd` sur les distributions modernes. Un mélange
-  `systemd`/`cgroupfs` provoque des erreurs de création de cgroups et des Pods
-  instables, voire un nœud `NotReady`. C'est exactement pour cela que
-  l'installation du lab configure `SystemdCgroup = true`.
-- **Pas de reset/rejoin** : `kubeadm reset` supprimerait la configuration du
-  nœud et ses certificats, puis imposerait un `kubeadm join`. Ici, seules deux
-  valeurs de configuration sont fausses ; corriger les fichiers et redémarrer
-  les services suffit, sans toucher à l'appartenance du nœud au cluster.
-- **Ordre de redémarrage** : redémarrer containerd puis kubelet évite que le
-  kubelet ne boucle sur un socket momentanément absent.
+- **Runtime update**: containerd and the kubelet are two distinct components,
+  with their own configuration files. A partial update can leave a wrong CRI
+  socket or a different cgroup driver.
+- **CRI endpoint**: `containerRuntimeEndpoint` is the address of the CRI socket
+  used by the kubelet. A typo (`.broken`, wrong path,
+  wrong socket) prevents all container management, and the node becomes
+  `NotReady` even if containerd is active.
+- **Cgroup driver**: containerd and the kubelet must use the same driver,
+  in practice `systemd` on modern distributions. A mix of
+  `systemd`/`cgroupfs` causes cgroup creation errors and unstable Pods,
+  or even a `NotReady` node. This is exactly why
+  the lab installation configures `SystemdCgroup = true`.
+- **No reset/rejoin**: `kubeadm reset` would remove the node's configuration
+  and its certificates, then require a `kubeadm join`. Here, only two
+  configuration values are wrong; fixing the files and restarting
+  the services is enough, without touching the node's membership in the cluster.
+- **Restart order**: restarting containerd then kubelet prevents the
+  kubelet from looping on a momentarily missing socket.

@@ -1,10 +1,10 @@
 # Solution — Access denied
 
-> À lire après avoir tenté l'exercice.
+> Read this after attempting the exercise.
 
-## Symptôme
+## Symptom
 
-Les logs du Deployment `reporter` affichent des erreurs `forbidden` :
+The logs of the `reporter` Deployment show `forbidden` errors:
 
 ```bash
 kubectl -n cka-t09 logs deployment/reporter --tail=20
@@ -16,9 +16,9 @@ Error from server (Forbidden): pods is forbidden: User
 REPORT_FORBIDDEN
 ```
 
-## Diagnostic
+## Diagnosis
 
-### 1. Vérifier les permissions du ServiceAccount
+### 1. Check the ServiceAccount permissions
 
 ```bash
 kubectl auth can-i list pods \
@@ -27,9 +27,9 @@ kubectl auth can-i get pods \
   --as=system:serviceaccount:cka-t09:report-runner -n cka-t09
 ```
 
-Les deux réponses sont `no`.
+Both answers are `no`.
 
-### 2. Inspecter le Role et le RoleBinding
+### 2. Inspect the Role and the RoleBinding
 
 ```bash
 kubectl -n cka-t09 get role pod-reader -o yaml
@@ -37,8 +37,8 @@ kubectl -n cka-t09 get rolebinding report-runner-binding -o yaml
 kubectl -n cka-t09 get serviceaccounts
 ```
 
-Le Role `pod-reader` est correct (`get`, `list` sur `pods`). En revanche, le
-sujet du RoleBinding ne correspond à aucun ServiceAccount :
+The `pod-reader` Role is correct (`get`, `list` on `pods`). However, the
+RoleBinding's subject does not match any ServiceAccount:
 
 ```yaml
 subjects:
@@ -47,12 +47,12 @@ subjects:
     namespace: cka-t09
 ```
 
-Le ServiceAccount réel s'appelle `report-runner`. Le binding ne s'applique donc
-à personne, et l'API répond `Forbidden`.
+The actual ServiceAccount is called `report-runner`. The binding therefore applies
+to no one, and the API responds `Forbidden`.
 
-## Correction
+## Fix
 
-Corriger le nom du sujet (patch JSON ou édition) :
+Correct the subject name (JSON patch or edit):
 
 ```bash
 kubectl -n cka-t09 patch rolebinding report-runner-binding --type=json -p '
@@ -62,7 +62,7 @@ kubectl -n cka-t09 patch rolebinding report-runner-binding --type=json -p '
 '
 ```
 
-Ou supprimer puis recréer le binding :
+Or delete then recreate the binding:
 
 ```bash
 kubectl -n cka-t09 delete rolebinding report-runner-binding
@@ -71,11 +71,11 @@ kubectl -n cka-t09 create rolebinding report-runner-binding \
   --serviceaccount=cka-t09:report-runner
 ```
 
-Le Role existant limite déjà les permissions à `get`/`list` sur `pods` dans le
-namespace `cka-t09` : aucun ClusterRole n'est nécessaire, et il ne faut pas en
-créer un (cela donnerait accès dans tous les namespaces).
+The existing Role already limits permissions to `get`/`list` on `pods` in the
+`cka-t09` namespace: no ClusterRole is needed, and none must be
+created (that would grant access in all namespaces).
 
-## Vérification
+## Verification
 
 ```bash
 kubectl auth can-i list pods \
@@ -87,15 +87,15 @@ kubectl auth can-i list pods \
 kubectl -n cka-t09 logs deployment/reporter --tail=10                # REPORT_OK
 ```
 
-Le reporter finit par journaliser `REPORT_OK` au cycle suivant (5 s).
+The reporter eventually logs `REPORT_OK` on the next cycle (5 s).
 
-## Pourquoi c'est réaliste
+## Why this is realistic
 
-- Un RoleBinding dont le sujet ne correspond à aucun ServiceAccount est une
-  erreur fréquente après un renommage ou un copier-coller : aucune erreur n'est
-  signalée à la création, seules les requêtes échouent à l'exécution.
-- `kubectl auth can-i --as=...` est l'outil de diagnostic RBAC de référence : il
-  évalue exactement ce que l'API répondrait à ce ServiceAccount.
-- La distinction Role/ClusterRole est essentielle : un Role et un RoleBinding
-  limitent les droits à un namespace, alors qu'un ClusterRoleBinding les étend à
-  tout le cluster. L'énoncé exige explicitement le périmètre `cka-t09`.
+- A RoleBinding whose subject does not match any ServiceAccount is a
+  frequent mistake after a rename or a copy-paste: no error is reported
+  at creation time, only requests fail at runtime.
+- `kubectl auth can-i --as=...` is the reference RBAC diagnostic tool: it
+  evaluates exactly what the API would answer to this ServiceAccount.
+- The Role/ClusterRole distinction is essential: a Role and a RoleBinding
+  limit rights to a namespace, whereas a ClusterRoleBinding extends them to
+  the whole cluster. The task explicitly requires the `cka-t09` scope.

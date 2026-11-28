@@ -234,6 +234,24 @@ ensure_ingress_nginx() {
     || die "ingress-nginx controller did not become Available."
 }
 
+# Ensures metrics-server is installed and serving metrics.k8s.io. The kubelet
+# serving certificates of a kubeadm lab are self-signed, hence the
+# --kubelet-insecure-tls flag.
+ensure_metrics_server() {
+  if kubectl get apiservice v1beta1.metrics.k8s.io >/dev/null 2>&1 \
+     && kubectl top nodes >/dev/null 2>&1; then
+    return 0
+  fi
+  info "Installing metrics-server (v0.7.2)..."
+  kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.7.2/components.yaml >/dev/null \
+    || die "Could not install metrics-server (internet access required)."
+  kubectl -n kube-system patch deployment metrics-server --type=json \
+    -p='[{"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "--kubelet-insecure-tls"}]' >/dev/null 2>&1 || true
+  kubectl -n kube-system rollout status deployment/metrics-server --timeout=180s >/dev/null \
+    || die "metrics-server did not become ready."
+  wait_until 60 kubectl top nodes || true
+}
+
 # Ensures MetalLB is installed (controller + speakers). Pools/ advertisements are
 # left to the exercise.
 ensure_metallb() {

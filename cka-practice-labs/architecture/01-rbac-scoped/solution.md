@@ -1,17 +1,17 @@
-# Solution — RBAC limité à un namespace
+# Solution — RBAC scoped to a namespace
 
-> À lire après avoir tenté l'exercice.
+> Read this after attempting the exercise.
 
-## Symptôme
+## Symptom
 
-`dev-alice` est un utilisateur Kubernetes (identité externe, pas un
-ServiceAccount) et n'a aucun droit. Toute tentative d'accès renvoie
-`Error from server (Forbidden)`, y compris pour lire les Pods de son
-namespace `cka-a01`, alors que l'application y tourne normalement.
+`dev-alice` is a Kubernetes user (external identity, not a
+ServiceAccount) and has no rights. Every access attempt returns
+`Error from server (Forbidden)`, including reading the Pods in its
+namespace `cka-a01`, even though the application runs there normally.
 
-## Diagnostic
+## Diagnosis
 
-Vérifier d'abord ce que l'utilisateur peut faire, et ce qui existe déjà :
+First check what the user can do, and what already exists:
 
 ```bash
 kubectl auth can-i --list --as=dev-alice -n cka-a01
@@ -19,23 +19,23 @@ kubectl get role,rolebinding -n cka-a01
 kubectl get clusterrolebinding -o wide | grep -i alice
 ```
 
-`kubectl auth can-i --list` affiche les règles effectives de l'identité
-imitée. Ici la liste est vide : aucun Role ni RoleBinding ne lui accorde de
-droit. On vérifie aussi que les objets ciblés existent :
+`kubectl auth can-i --list` displays the effective rules of the
+impersonated identity. Here the list is empty: no Role or RoleBinding
+grants it any right. We also verify that the targeted objects exist:
 
 ```bash
 kubectl -n cka-a01 get configmap app-config
 kubectl -n cka-a01 get secret app-secret
 ```
 
-L'option `--as=dev-alice` utilise l'**impersonation** : l'administrateur
-demande à l'API de répondre « comme si » la requête venait de `dev-alice`.
-C'est le moyen standard de tester des autorisations sans disposer des
-identifiants de l'utilisateur.
+The `--as=dev-alice` option uses **impersonation**: the administrator
+asks the API to respond "as if" the request came from `dev-alice`.
+This is the standard way to test authorizations without having the
+user's credentials.
 
-## Correction
+## Fix
 
-### Méthode impérative
+### Imperative method
 
 ```bash
 kubectl -n cka-a01 create role pod-reader \
@@ -47,7 +47,7 @@ kubectl -n cka-a01 create rolebinding alice-pod-reader \
   --user=dev-alice
 ```
 
-### Méthode déclarative
+### Declarative method
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -79,20 +79,20 @@ roleRef:
 kubectl apply -f role-and-binding.yaml
 ```
 
-Points importants :
+Important points:
 
-- Un **Role** est limité à un namespace. Ses règles ne s'appliquent qu'aux
-  ressources de ce namespace (ici `pods`).
-- Un **RoleBinding** accorde les permissions du Role à un sujet (User,
-  Group ou ServiceAccount) *dans ce namespace*.
-- Pour accorder un droit sur une ressource cluster-scoped (Node, PV,
-  Namespace…) ou dans tous les namespaces, il faut un **ClusterRole** lié par
-  un **ClusterRoleBinding** (voir l'exercice A02). Ici, un RoleBinding suffit
-  et évite tout débordement hors de `cka-a01`.
-- Le principe du moindre privilège impose de n'accorder que `get` et `list`
-  sur `pods` : ni `watch`, ni `create`, ni `delete`, et rien sur `secrets`.
+- A **Role** is limited to one namespace. Its rules apply only to the
+  resources of that namespace (here `pods`).
+- A **RoleBinding** grants the permissions of the Role to a subject (User,
+  Group or ServiceAccount) *in that namespace*.
+- To grant a right on a cluster-scoped resource (Node, PV,
+  Namespace…) or in all namespaces, you need a **ClusterRole** bound by
+  a **ClusterRoleBinding** (see exercise A02). Here, a RoleBinding is enough
+  and avoids any spillover outside `cka-a01`.
+- The principle of least privilege requires granting only `get` and `list`
+  on `pods`: no `watch`, no `create`, no `delete`, and nothing on `secrets`.
 
-## Vérification
+## Verification
 
 ```bash
 kubectl auth can-i get pods    --as=dev-alice -n cka-a01   # yes
@@ -103,22 +103,22 @@ kubectl auth can-i delete pods --as=dev-alice -n cka-a01   # no
 kubectl auth can-i list pods   --as=dev-alice -n default   # no
 ```
 
-Contrôler aussi les objets :
+Also check the objects:
 
 ```bash
 kubectl -n cka-a01 get role pod-reader -o yaml
 kubectl -n cka-a01 get rolebinding alice-pod-reader -o yaml
 ```
 
-Le `roleRef` doit pointer vers le Role `pod-reader` et le sujet doit être
+The `roleRef` must point to the Role `pod-reader` and the subject must be
 `kind: User`, `name: dev-alice`.
 
-## Pourquoi c'est réaliste
+## Why this is realistic
 
-- En production, les développeurs reçoivent rarement des droits cluster-wide :
-  on crée un Role et un RoleBinding par namespace et par équipe.
-- Une erreur classique consiste à créer un ClusterRoleBinding « pour que ça
-  marche » : l'utilisateur obtient alors les mêmes droits dans tous les
-  namespaces. Le validateur le détecte en testant l'accès dans `default`.
-- Tester avec `--as` permet de valider une politique RBAC sans manipuler les
-  identifiants réels de l'utilisateur, exactement comme le fait le validateur.
+- In production, developers rarely get cluster-wide rights:
+  you create one Role and one RoleBinding per namespace and per team.
+- A classic mistake is to create a ClusterRoleBinding "to make it work":
+  the user then gets the same rights in all namespaces. The validator detects
+  this by testing access in `default`.
+- Testing with `--as` lets you validate an RBAC policy without handling the
+  user's real credentials, exactly as the validator does.

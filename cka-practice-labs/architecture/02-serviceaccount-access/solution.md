@@ -1,12 +1,12 @@
-# Solution — Accès cluster-wide aux Nodes pour un ServiceAccount
+# Solution — Cluster-wide Node access for a ServiceAccount
 
-> À lire après avoir tenté l'exercice.
+> Read this after attempting the exercise.
 
-## Symptôme
+## Symptom
 
-Le workload d'inventaire tourne sous l'identité
-`system:serviceaccount:cka-a02:node-inventory`. Chaque tentative de lister les
-Nodes échoue avec `Error from server (Forbidden)` :
+The inventory workload runs under the identity
+`system:serviceaccount:cka-a02:node-inventory`. Every attempt to list the
+Nodes fails with `Error from server (Forbidden)`:
 
 ```bash
 kubectl auth can-i list nodes \
@@ -14,7 +14,7 @@ kubectl auth can-i list nodes \
 # no
 ```
 
-## Diagnostic
+## Diagnosis
 
 ```bash
 kubectl -n cka-a02 get serviceaccount node-inventory
@@ -23,22 +23,22 @@ kubectl auth can-i --list \
 kubectl get clusterrole,clusterrolebinding | grep -i node
 ```
 
-`kubectl auth can-i --list` ne montre aucune règle : le ServiceAccount
-n'a aucun rôle lié. Vérifier aussi qu'aucun RoleBinding ne traîne dans le
-namespace :
+`kubectl auth can-i --list` shows no rule: the ServiceAccount
+has no bound role. Also check that no RoleBinding is lying around in the
+namespace:
 
 ```bash
 kubectl -n cka-a02 get rolebinding
 ```
 
-Un point clé : **Nodes est une ressource cluster-scoped**. Un Role et un
-RoleBinding définis dans `cka-a02` ne peuvent pas accorder de droit sur Nodes,
-même si le RoleBinding est correct. Il faut donc un **ClusterRole** et un
-**ClusterRoleBinding**.
+A key point: **Nodes is a cluster-scoped resource**. A Role and a
+RoleBinding defined in `cka-a02` cannot grant any right on Nodes,
+even if the RoleBinding is correct. You therefore need a **ClusterRole** and
+a **ClusterRoleBinding**.
 
-## Correction
+## Fix
 
-### Méthode impérative
+### Imperative method
 
 ```bash
 kubectl create clusterrole node-lister \
@@ -50,7 +50,7 @@ kubectl create clusterrolebinding node-inventory \
   --serviceaccount=cka-a02:node-inventory
 ```
 
-### Méthode déclarative
+### Declarative method
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -80,28 +80,28 @@ roleRef:
 kubectl apply -f clusterrole-and-binding.yaml
 ```
 
-### Obtenir un token et prouver l'accès
+### Obtain a token and prove access
 
 ```bash
 TOKEN=$(kubectl create token node-inventory -n cka-a02)
 kubectl --token="$TOKEN" get nodes
 ```
 
-`kubectl create token` utilise l'API **TokenRequest** (Kubernetes 1.24+) et
-émet un JWT à durée de vie limitée (une heure par défaut). Ce token n'est
-jamais stocké dans un Secret. L'ancienne méthode consistait à lire le Secret
-`node-inventory-token-xxxxx` associé au ServiceAccount.
+`kubectl create token` uses the **TokenRequest** API (Kubernetes 1.24+) and
+issues a JWT with a limited lifetime (one hour by default). This token is
+never stored in a Secret. The old method consisted of reading the Secret
+`node-inventory-token-xxxxx` associated with the ServiceAccount.
 
-Avec le contexte kubeconfig courant, le serveur et l'autorité de certification
-sont déjà connus ; `--token` ne remplace que l'authentification. On peut aussi
-reconstruire une kubeconfig complète si nécessaire :
+With the current kubeconfig context, the server and certificate authority
+are already known; `--token` only replaces authentication. You can also
+rebuild a complete kubeconfig if needed:
 
 ```bash
 kubectl config set-credentials node-inventory --token="$TOKEN"
 kubectl --user=node-inventory get nodes
 ```
 
-## Vérification
+## Verification
 
 ```bash
 kubectl auth can-i list  nodes --as=system:serviceaccount:cka-a02:node-inventory  # yes
@@ -112,22 +112,22 @@ kubectl auth can-i list pods   --as=system:serviceaccount:cka-a02:node-inventory
 kubectl auth can-i delete nodes --as=system:serviceaccount:cka-a02:node-inventory            # no
 ```
 
-Puis avec le token réel :
+Then with the real token:
 
 ```bash
 TOKEN=$(kubectl create token node-inventory -n cka-a02)
 kubectl --token="$TOKEN" get nodes
 ```
 
-## Pourquoi c'est réaliste
+## Why this is realistic
 
-- Les agents d'inventaire, de supervision ou de découverte (par exemple un
-  DaemonSet qui inventorie les nœuds) ont besoin de lire les Nodes, une
-  ressource cluster-scoped, sans pour autant pouvoir lire les Secrets.
-- L'erreur classique est de créer un Role/RoleBinding dans le namespace : le
-  RoleBinding est valide mais n'accorde rien sur Nodes. Le diagnostic
-  `auth can-i --list` montre un ensemble vide et oriente vers le périmètre
-  cluster-scoped.
-- Le ClusterRoleBinding est le seul objet qui accorde un droit à une identité
-  hors d'un namespace. Le moindre privilège consiste à limiter les verbes à
-  `get`, `list`, `watch` et la ressource à `nodes`.
+- Inventory, monitoring or discovery agents (for example a
+  DaemonSet that inventories the nodes) need to read the Nodes, a
+  cluster-scoped resource, without being able to read Secrets.
+- The classic mistake is to create a Role/RoleBinding in the namespace: the
+  RoleBinding is valid but grants nothing on Nodes. The diagnosis
+  `auth can-i --list` shows an empty set and points you to the
+  cluster-scoped scope.
+- The ClusterRoleBinding is the only object that grants a right to an identity
+  outside a namespace. Least privilege means limiting the verbs to
+  `get`, `list`, `watch` and the resource to `nodes`.

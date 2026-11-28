@@ -1,16 +1,16 @@
 # Solution — Volume binding
 
-> À lire après avoir tenté l'exercice.
+> Read this after attempting the exercise.
 
-## Symptôme
+## Symptom
 
-Le Deployment `writer` reste bloqué : son Pod est `Pending` et ne démarre
-jamais. Le PVC `data` n'est pas `Bound`, alors que le PV `data-pv` existe et est
-disponible.
+The `writer` Deployment remains blocked: its Pod is `Pending` and never
+starts. The `data` PVC is not `Bound`, even though the `data-pv` PV exists and is
+available.
 
-## Diagnostic
+## Diagnosis
 
-### 1. État des objets de stockage
+### 1. Status of the storage objects
 
 ```bash
 kubectl -n cka-t11 get pods
@@ -18,27 +18,27 @@ kubectl -n cka-t11 get pvc data
 kubectl get pv data-pv
 ```
 
-On observe un PVC `Pending` et un PV `Available`. La capacité demandée par le
-PVC ne correspond pas à celle du PV :
+We observe a `Pending` PVC and an `Available` PV. The capacity requested by the
+PVC does not match that of the PV:
 
 ```bash
 kubectl -n cka-t11 get pvc data -o jsonpath='{.spec.resources.requests.storage}'; echo
 kubectl get pv data-pv -o jsonpath='{.spec.capacity.storage}'; echo
 ```
 
-Le PVC demande `2Gi`, le PV n'offre que `1Gi`. Un PVC ne peut se lier qu'à un PV
-dont la capacité est **supérieure ou égale** à la demande ; le PV reste donc
-`Available` et le PVC `Pending`.
+The PVC requests `2Gi`, the PV only offers `1Gi`. A PVC can only bind to a PV
+whose capacity is **greater than or equal to** the request; the PV therefore remains
+`Available` and the PVC `Pending`.
 
 ```bash
 kubectl -n cka-t11 describe pvc data
 ```
 
-Les événements mentionnent l'absence de volume correspondant (par exemple
-`no volume plugin matched` / `waiting for a volume to be created` ou une
-capacité insuffisante).
+The events mention the absence of a matching volume (for example
+`no volume plugin matched` / `waiting for a volume to be created` or an
+insufficient capacity).
 
-### 2. Pourquoi le Pod reste Pending
+### 2. Why the Pod remains Pending
 
 ```bash
 kubectl -n cka-t11 describe pod <writer-pod>
@@ -46,33 +46,33 @@ kubectl -n cka-t11 get deployment writer \
   -o jsonpath='{.spec.template.spec.nodeSelector}'; echo
 ```
 
-Le Pod cumule deux causes :
+The Pod combines two causes:
 
-- son PVC n'est pas lié (`pod has unbound immediate PersistentVolumeClaims`) ;
-- le template impose `nodeSelector: disk: ssd`, et aucun nœud ne porte ce
+- its PVC is not bound (`pod has unbound immediate PersistentVolumeClaims`);
+- the template imposes `nodeSelector: disk: ssd`, and no node carries this
   label (`node(s) didn't match Pod's node affinity/selector`).
 
-Il faut donc corriger les deux, sinon le Pod restera Pending même après la
-liaison du volume.
+Both must therefore be fixed, otherwise the Pod will remain Pending even after the
+volume is bound.
 
-### 3. Le volume local
+### 3. The local volume
 
 ```bash
 kubectl get pv data-pv -o yaml
 ```
 
-Le PV est de type `local` avec une `nodeAffinity` sur
-`kubernetes.io/hostname: <node>`. Cette contrainte est portée par le PV : le
-scheduler ne placera le Pod que sur ce nœud précis, celui qui contient le
-répertoire `/mnt/cka-t11`.
+The PV is of type `local` with a `nodeAffinity` on
+`kubernetes.io/hostname: <node>`. This constraint is carried by the PV: the
+scheduler will only place the Pod on this precise node, the one that contains the
+`/mnt/cka-t11` directory.
 
-## Correction
+## Fix
 
-### 1. Recréer le PVC avec une taille compatible
+### 1. Recreate the PVC with a compatible size
 
-Les `requests` d'un PVC sont immuables : on ne peut pas réduire `2Gi` à `1Gi`
-par un simple `edit` ou `patch`. Comme le PVC n'est pas lié et que l'application
-n'a encore rien écrit, on peut le supprimer sans risque et le recréer :
+A PVC's `requests` are immutable: you cannot reduce `2Gi` to `1Gi`
+with a simple `edit` or `patch`. Since the PVC is not bound and the application
+has not written anything yet, it can be deleted safely and recreated:
 
 ```bash
 kubectl -n cka-t11 delete pvc data
@@ -97,45 +97,45 @@ spec:
 kubectl apply -f pvc.yaml
 ```
 
-Le PVC doit alors se lier au PV `data-pv` (`manual`, `ReadWriteOnce`, 1Gi).
+The PVC must then bind to the `data-pv` PV (`manual`, `ReadWriteOnce`, 1Gi).
 
-### 2. Retirer le nodeSelector invalide
+### 2. Remove the invalid nodeSelector
 
-Le `nodeSelector: disk=ssd` ne correspond à aucun nœud et n'est pas nécessaire :
-c'est la `nodeAffinity` du PV local qui doit décider du placement.
+The `nodeSelector: disk=ssd` does not match any node and is not necessary:
+it is the `nodeAffinity` of the local PV that must decide the placement.
 
 ```bash
 kubectl -n cka-t11 patch deployment writer --type=json \
   -p='[{"op": "remove", "path": "/spec/template/spec/nodeSelector"}]'
 ```
 
-Ou en éditant le Deployment :
+Or by editing the Deployment:
 
 ```bash
 kubectl -n cka-t11 edit deployment writer
-# supprimer les deux lignes :
+# remove the two lines:
 #     nodeSelector:
 #       disk: ssd
 ```
 
-Le changement de template crée un nouveau ReplicaSet et un nouveau Pod.
+The template change creates a new ReplicaSet and a new Pod.
 
-> Alternative acceptée : labelliser le nœud cible avec `disk=ssd`
-> (`kubectl label node "$(cat node.txt)" disk=ssd`). Le Pod serait alors
-> planifiable, et la `nodeAffinity` du PV le forcerait de toute façon sur ce
-> même nœud. Supprimer le sélecteur est cependant plus propre, car il
-> n'exprime aucune contrainte réelle.
+> Accepted alternative: label the target node with `disk=ssd`
+> (`kubectl label node "$(cat node.txt)" disk=ssd`). The Pod would then be
+> schedulable, and the PV's `nodeAffinity` would force it onto this
+> same node anyway. Removing the selector is however cleaner, since it
+> expresses no real constraint.
 
-### 3. Ce qu'il ne faut pas faire
+### 3. What not to do
 
-- Ne pas créer un PV plus grand : le validateur vérifie que `data-pv` conserve
-  sa capacité de `1Gi` et reste lié au PVC `data`.
-- Ne pas supprimer `data-pv` ni modifier sa capacité, sa classe, son chemin
-  local ou sa `nodeAffinity`.
-- Ne pas passer le PVC en `ReadWriteMany` ni changer la classe de stockage : la
-  liaison avec ce PV statique échouerait.
+- Do not create a larger PV: the validator checks that `data-pv` keeps
+  its `1Gi` capacity and remains bound to the `data` PVC.
+- Do not delete `data-pv` or modify its capacity, its class, its local
+  path or its `nodeAffinity`.
+- Do not switch the PVC to `ReadWriteMany` or change the storage class: the
+  binding with this static PV would fail.
 
-## Vérification
+## Verification
 
 ```bash
 kubectl get pv data-pv
@@ -144,26 +144,26 @@ kubectl -n cka-t11 get pods -o wide
 kubectl -n cka-t11 exec deploy/writer -- cat /data/ready
 ```
 
-Attendu :
+Expected:
 
-- `data-pv` est `Bound`, `claimRef` pointe vers `cka-t11/data`, capacité `1Gi` ;
-- le PVC `data` est `Bound` ;
-- le Pod `writer` est `Running` sur le nœud indiqué dans `node.txt` ;
-- `cat /data/ready` affiche `ready`.
+- `data-pv` is `Bound`, `claimRef` points to `cka-t11/data`, capacity `1Gi`;
+- the `data` PVC is `Bound`;
+- the `writer` Pod is `Running` on the node indicated in `node.txt`;
+- `cat /data/ready` prints `ready`.
 
-## Pourquoi c'est réaliste
+## Why this is realistic
 
-- Un PVC ne se lie qu'à un PV de capacité suffisante, de même classe de
-  stockage et de mode d'accès compatible. Une demande trop grande laisse le PVC
-  `Pending` sans erreur spectaculaire.
-- Les requests d'un PVC sont immuables (seule une augmentation est possible, et
-  uniquement si la StorageClass le permet). Sur un PV statique `manual`, la
-  seule solution est de recréer le PVC.
-- Un `nodeSelector` erroné et une `nodeAffinity` de volume local sont deux
-  contraintes de placement indépendantes : le scheduler doit satisfaire les
-  deux. Un volume `local` n'a de sens que sur le nœud qui héberge réellement les
-  données, d'où la `nodeAffinity` obligatoire.
-- En production, la création d'un PVC plus gros que le PV existant ou un
-  `nodeSelector` oublié après une migration sont des causes fréquentes de Pods
-  `Pending` ; `describe pvc` et `describe pod` donnent les deux informations
-  complémentaires.
+- A PVC only binds to a PV of sufficient capacity, with the same storage
+  class and a compatible access mode. A request that is too large leaves the PVC
+  `Pending` without a dramatic error.
+- A PVC's requests are immutable (only an increase is possible, and
+  only if the StorageClass allows it). On a static `manual` PV, the
+  only solution is to recreate the PVC.
+- A wrong `nodeSelector` and a local volume `nodeAffinity` are two
+  independent placement constraints: the scheduler must satisfy
+  both. A `local` volume only makes sense on the node that actually hosts the
+  data, hence the mandatory `nodeAffinity`.
+- In production, creating a PVC larger than the existing PV or a
+  forgotten `nodeSelector` after a migration are frequent causes of `Pending`
+  Pods; `describe pvc` and `describe pod` provide the two complementary pieces of
+  information.

@@ -1,17 +1,17 @@
 # Solution — Certificate lifecycle
 
-> À lire après avoir tenté l'exercice.
+> Read this after attempting the exercise.
 
-## Symptôme
+## Symptom
 
-Les certificats servis par `kube-apiserver` et par etcd arrivent à expiration
-dans 48 heures. Le cluster fonctionne encore, mais dès que `notAfter` sera
-dépassé, les clients TLS (kubelet, kubectl, controller-manager, etc.) refuseront
-la connexion et le cluster deviendra inutilisable.
+The certificates served by `kube-apiserver` and etcd are about to expire
+in 48 hours. The cluster still works, but as soon as `notAfter` is
+exceeded, TLS clients (kubelet, kubectl, controller-manager, etc.) will refuse
+the connection and the cluster will become unusable.
 
-## Diagnostic
+## Diagnosis
 
-### 1. Vérifier les dates d'expiration
+### 1. Check the expiration dates
 
 ```bash
 sudo kubeadm certs check-expiration
@@ -19,10 +19,10 @@ openssl x509 -in /etc/kubernetes/pki/apiserver.crt -noout -dates -subject
 openssl x509 -in /etc/kubernetes/pki/etcd/server.crt -noout -dates -subject
 ```
 
-`check-expiration` affiche environ `2d` pour `apiserver` et `etcd-server`, alors
-que les autres certificats du plan de contrôle sont valides un an.
+`check-expiration` shows about `2d` for `apiserver` and `etcd-server`, whereas
+the other control-plane certificates are valid for one year.
 
-### 2. Vérifier les SAN et l'autorité de certification
+### 2. Check the SANs and the certificate authority
 
 ```bash
 openssl x509 -in /etc/kubernetes/pki/apiserver.crt -noout -ext subjectAltName
@@ -31,40 +31,40 @@ openssl verify -CAfile /etc/kubernetes/pki/ca.crt /etc/kubernetes/pki/apiserver.
 openssl verify -CAfile /etc/kubernetes/pki/etcd/ca.crt /etc/kubernetes/pki/etcd/server.crt
 ```
 
-Les SAN doivent rester identiques après renouvellement : nom DNS du nœud, nom
-`kubernetes`, `kubernetes.default.svc.cluster.local`, IP du service et du nœud,
-etc. Les CAs ne doivent pas changer.
+The SANs must remain identical after renewal: the node's DNS name, the name
+`kubernetes`, `kubernetes.default.svc.cluster.local`, the service and node IPs,
+etc. The CAs must not change.
 
-### 3. Relever les empreintes des CAs
+### 3. Record the CA fingerprints
 
 ```bash
 openssl x509 -in /etc/kubernetes/pki/ca.crt -noout -fingerprint -sha256
 openssl x509 -in /etc/kubernetes/pki/etcd/ca.crt -noout -fingerprint -sha256
 ```
 
-Elles sont enregistrées par `setup.sh` dans `ca.sha256` et doivent rester
-identiques.
+They are recorded by `setup.sh` in `ca.sha256` and must remain
+identical.
 
-## Correction
+## Fix
 
-### Méthode recommandée : kubeadm
+### Recommended method: kubeadm
 
-kubeadm réutilise la clé privée existante, relit le sujet et les SAN du
-certificat courant, et signe avec la CA existante :
+kubeadm reuses the existing private key, re-reads the subject and SANs of the
+current certificate, and signs with the existing CA:
 
 ```bash
 sudo kubeadm certs renew apiserver
 sudo kubeadm certs renew etcd-server
 ```
 
-`kubeadm certs renew all` fonctionnerait aussi, mais renouvelle tous les
-certificats feuilles, ce qui est plus large que demandé.
+`kubeadm certs renew all` would also work, but renews all the leaf
+certificates, which is broader than required.
 
-### Méthode manuelle : openssl
+### Manual method: openssl
 
-On régénère chaque certificat avec le même CN, les mêmes SAN et la même CA. La
-phase de préparation a créé des certificats de 2 jours ; l'objectif étant ici
-≥ 300 jours, on signe pour 365 jours. Exemple pour l'apiserver :
+We regenerate each certificate with the same CN, the same SANs and the same CA. The
+preparation phase created certificates valid for 2 days; the objective here being
+≥ 300 days, we sign for 365 days. Example for the apiserver:
 
 ```bash
 CRT=/etc/kubernetes/pki/apiserver.crt
@@ -84,7 +84,7 @@ sudo openssl x509 -req -in "$TMP/cert.csr" \
   -CA "$CA" -CAkey "$CAKEY" -set_serial "0x$(openssl rand -hex 16)" \
   -days 365 -extfile "$TMP/ext" -out "$TMP/cert.crt"
 
-# Préserver le propriétaire et les droits
+# Preserve the owner and permissions
 OWNER=$(sudo stat -c '%u:%g' "$CRT")
 MODE=$(sudo stat -c '%a' "$CRT")
 sudo cp "$TMP/cert.crt" "$CRT"
@@ -93,17 +93,16 @@ sudo chmod "$MODE" "$CRT"
 sudo rm -rf "$TMP"
 ```
 
-La même recette s'applique au certificat etcd, avec
+The same recipe applies to the etcd certificate, with
 `CA=/etc/kubernetes/pki/etcd/ca.crt`,
-`CAKEY=/etc/kubernetes/pki/etcd/ca.key` et
+`CAKEY=/etc/kubernetes/pki/etcd/ca.key` and
 `KEY=/etc/kubernetes/pki/etcd/server.key`.
 
-### Recharger les certificats
+### Reload the certificates
 
-kube-apiserver et etcd lisent leurs certificats au démarrage. Il faut donc
-recréer les Pods statiques. Le kubelet surveille `/etc/kubernetes/manifests` :
-sortir puis remettre les manifestes force l'arrêt puis le redémarrage des
-conteneurs.
+kube-apiserver and etcd read their certificates at startup. The static Pods must
+therefore be recreated. The kubelet watches `/etc/kubernetes/manifests`:
+moving the manifests out and back forces the containers to stop and then restart.
 
 ```bash
 sudo mv /etc/kubernetes/manifests/etcd.yaml /etc/kubernetes/etcd.yaml.cka
@@ -114,18 +113,18 @@ sleep 5
 sudo mv /etc/kubernetes/kube-apiserver.yaml.cka /etc/kubernetes/manifests/kube-apiserver.yaml
 ```
 
-On peut aussi supprimer les Pods miroirs
-(`kubectl -n kube-system delete pod kube-apiserver-<nœud> etcd-<nœud>`), mais le
-déplacement des manifestes est plus fiable : le contenu change réellement et le
-kubelet recrée les conteneurs avec les nouveaux certificats.
+You can also delete the mirror Pods
+(`kubectl -n kube-system delete pod kube-apiserver-<node> etcd-<node>`), but
+moving the manifests is more reliable: the content actually changes and the
+kubelet recreates the containers with the new certificates.
 
-Attendre ensuite que l'API revienne :
+Then wait for the API to come back:
 
 ```bash
 kubectl get --raw=/readyz
 ```
 
-## Vérification
+## Verification
 
 ```bash
 sudo kubeadm certs check-expiration
@@ -137,16 +136,16 @@ kubectl -n kube-system get pods -l component=etcd
 kubectl get --raw=/readyz
 ```
 
-`-checkend 25920000` (300 jours) doit réussir pour les deux certificats, les SAN
-doivent être inchangés, les Pods statiques doivent être `1/1 Running` et
-`/readyz` doit répondre `ok`.
+`-checkend 25920000` (300 days) must succeed for both certificates, the SANs
+must be unchanged, the static Pods must be `1/1 Running` and
+`/readyz` must respond `ok`.
 
-## Sauvegarde et retour arrière
+## Backup and rollback
 
-`setup.sh` sauvegarde les certificats et clés d'origine dans `pki/` et les
-empreintes des CAs dans `ca.sha256`. En cas de problème, `reset.sh` restaure ces
-fichiers, redémarre les Pods statiques et attend l'API. On peut aussi restaurer
-manuellement :
+`setup.sh` backs up the original certificates and keys in `pki/` and the
+CA fingerprints in `ca.sha256`. In case of a problem, `reset.sh` restores these
+files, restarts the static Pods and waits for the API. You can also restore
+manually:
 
 ```bash
 sudo cp pki/apiserver.crt /etc/kubernetes/pki/apiserver.crt
@@ -155,18 +154,18 @@ sudo cp pki/etcd/server.crt /etc/kubernetes/pki/etcd/server.crt
 sudo cp pki/etcd/server.key /etc/kubernetes/pki/etcd/server.key
 ```
 
-## Pourquoi c'est réaliste
+## Why this is realistic
 
-- L'expiration des certificats du plan de contrôle est une cause classique
-  d'indisponibilité d'un cluster kubeadm : au-delà de `notAfter`, le kubelet et
-  kubectl rejettent le certificat du serveur, et le cluster devient
-  inutilisable alors que les conteneurs tournent encore.
-- Le renouvellement doit conserver la même CA, sinon tous les composants qui
-  font confiance à `ca.crt` (kubelet, proxy, controller-manager, scheduler)
-  rejetteraient les nouveaux certificats ; il faudrait alors redistribuer la
-  nouvelle CA partout.
-- Les certificats ne sont lus qu'au démarrage des composants : renouveler les
-  fichiers sans redémarrer kube-apiserver et etcd laisse les anciennes
-  connexions TLS en place.
-- `kubeadm certs renew all` est plus large que nécessaire ; renouveler
-  uniquement `apiserver` et `etcd-server` limite le périmètre et le risque.
+- Expiration of control-plane certificates is a classic cause
+  of unavailability of a kubeadm cluster: beyond `notAfter`, the kubelet and
+  kubectl reject the server certificate, and the cluster becomes
+  unusable while the containers are still running.
+- Renewal must keep the same CA, otherwise all the components that
+  trust `ca.crt` (kubelet, proxy, controller-manager, scheduler)
+  would reject the new certificates; the new CA would then have to be redistributed
+  everywhere.
+- Certificates are only read at component startup: renewing the
+  files without restarting kube-apiserver and etcd leaves the old TLS
+  connections in place.
+- `kubeadm certs renew all` is broader than necessary; renewing
+  only `apiserver` and `etcd-server` limits the scope and the risk.

@@ -10,11 +10,12 @@ Kubernetes Administrator (CKA)** exam, aligned with the official
 | Cluster Architecture, Installation & Configuration | 25% | [`architecture/`](architecture/) (12 exercises) |
 | Services & Networking | 20% | [`networking/`](networking/) (12 exercises) |
 | Mixed | — | [`mini-exams/`](mini-exams/) (2 timed exams) |
+| Additional practice | — | [`killercoda/`](killercoda/) (49 imported exercises) |
 
 Each exercise is a self-contained directory with a task statement, a fault or
 scenario injector, a behaviour-based validator and an idempotent reset. Task
 statements are in English, like the real exam; **solutions and explanations are
-in French** (`solution.md`).
+in English too** (`solution.md`).
 
 The full test log and the fixes made during validation are in
 [VALIDATION.md](VALIDATION.md).
@@ -28,6 +29,7 @@ The full test log and the fixes made during validation are in
 - [Architecture series](#architecture-series)
 - [Networking series](#networking-series)
 - [Mini-exams](#mini-exams)
+- [Killercoda series](#killercoda-series)
 - [Notes and limitations](#notes-and-limitations)
 
 ## Requirements
@@ -159,6 +161,19 @@ RBAC error and a storage binding problem. ME02 combines Ingress, NetworkPolicy,
 Gateway API, Helm and RBAC. The validators print a weighted score; the target is
 100/100 within the time limit.
 
+## Killercoda series
+
+[`killercoda/`](killercoda/) contains 49 exercises imported from the public
+[`watchiMass/CKA-KillerCoda`](https://github.com/watchiMass/CKA-KillerCoda)
+collection (series A/B/C, originally 01–49), harmonised to the same five-file
+layout. The full catalog, environment tags and safety notes are in
+[`killercoda/README.md`](killercoda/README.md).
+
+These exercises are complementary: they cover single-scenario drills (Pods,
+PSS, Jobs, PriorityClass, TLS, Argo CD, cri-dockerd) that the targeted series
+does not repeat. Some are destructive or require a CNI-less cluster; check the
+environment tag and the note in each `README.md` before running `setup.sh`.
+
 ## Notes and limitations
 
 - **Cluster version:** the Vagrant lab is built on Kubernetes v1.36.7 (see the
@@ -185,5 +200,5 @@ Gateway API, Helm and RBAC. The validators print a weighted score; the target is
   `curlimages/curl:8.10.1`, `hashicorp/http-echo:1.0` and
   `alpine/k8s:1.36.2`. The first run of each exercise may spend a minute or two
   pulling images.
-- **Solutions:** each `solution.md` is in French and includes the root cause,
+- **Solutions:** each `solution.md` is in English and includes the root cause,
   the correction and the verification commands.
