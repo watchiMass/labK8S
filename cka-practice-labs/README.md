@@ -64,7 +64,7 @@ by `reset.sh`; subsequent runs reuse them.
 cd cka-practice-labs/<series>/<NN-exercise>
 bash setup.sh        # create the scenario / inject the fault(s)
 cat README.md        # solve the task from this directory
-bash validate.sh     # prints [PASS]/[FAIL]; exit 0 only when solved
+bash validate.sh     # prints ✔ PASSED / ✘ FAILED and X/Y checks; exit 0 only when solved
 bash reset.sh        # restore the environment (even if unsolved)
 ```
 
@@ -75,7 +75,13 @@ Rules that apply to every exercise:
 - Node-level exercises must run on the kubeadm control-plane node; `setup.sh`
   writes a neutral `node.txt` when a specific worker is involved.
 - `validate.sh` tests behaviour (DNS, HTTP, endpoints, scheduling, RBAC), not
-  the exact YAML the candidate wrote.
+  the exact YAML the candidate wrote. It prints one green `✔ PASSED` or red
+  `✘ FAILED` line per requirement, shows the expected/actual value on failure,
+  then a `X/Y checks passed` summary; it exits `0` only when every check passes.
+  Colors are disabled when stdout is not a terminal or `NO_COLOR` is set.
+- Every validator uses the shared helpers in [`lib/common.sh`](lib/common.sh):
+  `check "label" command...` for predicates, and `check_eq` / `check_contains`
+  for value and substring comparisons.
 - Read `solution.md` only after attempting the task.
 
 Mini-exams use the same workflow but `validate.sh` prints a weighted score; you

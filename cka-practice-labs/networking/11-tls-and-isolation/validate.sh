@@ -25,12 +25,12 @@ secret_key=$(kubectl -n "$NS" get secret web-tls \
 if [[ -n "$secret_crt" ]]; then
   pass "Secret web-tls contains tls.crt"
 else
-  fail "Secret web-tls does not contain tls.crt"
+  fail "Secret web-tls contains tls.crt" "tls.crt key present" "missing"
 fi
 if [[ -n "$secret_key" ]]; then
   pass "Secret web-tls contains tls.key"
 else
-  fail "Secret web-tls does not contain tls.key"
+  fail "Secret web-tls contains tls.key" "tls.key key present" "missing"
 fi
 
 # --- Ingress ---------------------------------------------------------------
@@ -50,7 +50,10 @@ check_eq "Ingress web-tls routes the host secure.example.com" \
 
 rule_path=$(kubectl -n "$NS" get ingress web-tls \
   -o jsonpath='{.spec.rules[0].http.paths[0].path}' 2>/dev/null || true)
-[[ -z "$rule_path" ]] && rule_path="/"
+ingress_exists=$(kubectl -n "$NS" get ingress web-tls -o name 2>/dev/null || true)
+if [[ -n "$ingress_exists" && -z "$rule_path" ]]; then
+  rule_path="/"
+fi
 check_eq "Ingress web-tls uses path /" "$rule_path" "/"
 
 backend_name=$(kubectl -n "$NS" get ingress web-tls \
@@ -65,7 +68,7 @@ check_eq "Ingress web-tls targets Service port 80" "$backend_port" "80"
 https_port=$(cat "$SCRIPT_DIR/https-nodeport.txt" 2>/dev/null || true)
 node_ip=$(cat "$SCRIPT_DIR/nodeip.txt" 2>/dev/null || true)
 if [[ -z "$https_port" || -z "$node_ip" ]]; then
-  fail "https-nodeport.txt or nodeip.txt is missing; run setup.sh first"
+  fail "https-nodeport.txt and nodeip.txt are present" "resource exists / setup.sh has been run" "not found"
 else
   body=$(curl -ksS --max-time 15 \
     --resolve "secure.example.com:${https_port}:${node_ip}" \
@@ -74,9 +77,15 @@ else
 fi
 
 # --- Direct access from client is blocked ---------------------------------
-if timeout 20 kubectl -n "$NS" exec client -- \
+client_ready=$(kubectl -n "$NS" get pod client \
+  -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+web_policy=$(kubectl -n "$NS" get networkpolicy web-ingress -o name 2>/dev/null || true)
+web_endpoints=$(endpoint_count "$NS" web)
+if [[ -z "$web_policy" || "$client_ready" != "True" || "${web_endpoints:-0}" -lt 1 ]]; then
+  fail "client is blocked from reaching the web Service directly" "NetworkPolicy web-ingress exists, Pod client Ready and Service web has ready endpoints" "policy='${web_policy:-not found}', ready='${client_ready:-not found}', web endpoints='${web_endpoints:-0}'"
+elif timeout 20 kubectl -n "$NS" exec client -- \
     wget -q -O - -T 4 "http://web.$NS.svc.cluster.local/" >/dev/null 2>&1; then
-  fail "client can reach the web Service directly but must be blocked"
+  fail "client is blocked from reaching the web Service directly" "connection blocked" "connection succeeded"
 else
   pass "client is blocked from reaching the web Service directly"
 fi

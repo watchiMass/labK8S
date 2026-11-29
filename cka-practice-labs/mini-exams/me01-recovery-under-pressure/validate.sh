@@ -24,7 +24,7 @@ award_eq() {
     pass "$desc"
     SCORE=$((SCORE + pts))
   else
-    fail "$desc (got '$got', want '$want')"
+    fail "$desc" "$want" "${got:-<empty>}"
   fi
 }
 
@@ -35,7 +35,7 @@ award_contains() {
     pass "$desc"
     SCORE=$((SCORE + pts))
   else
-    fail "$desc (missing '$needle')"
+    fail "$desc" "contains '$needle'" "${haystack:-<empty>}"
   fi
 }
 
@@ -49,10 +49,10 @@ fi
 # ---------------------------------------------------------------------------
 info "Task 1/5 - node health (25 points)"
 if [[ -z "$NODE" ]]; then
-  fail "kubelet is active on the worker (node.txt is missing; run setup.sh)"
-  fail "kubelet is enabled at boot on the worker (node.txt is missing)"
-  fail "the worker reports Ready=True (node.txt is missing)"
-  fail "Pod probe is Running on the worker (node.txt is missing)"
+  fail "kubelet is active on the worker" "resource exists / setup.sh has been run" "node.txt not found"
+  fail "kubelet is enabled at boot on the worker" "resource exists / setup.sh has been run" "node.txt not found"
+  fail "the worker reports Ready=True" "resource exists / setup.sh has been run" "node.txt not found"
+  fail "Pod probe is Running on the worker" "resource exists / setup.sh has been run" "node.txt not found"
 else
   active=$(timeout 20 ssh -o BatchMode=yes -o ConnectTimeout=5 "$NODE" \
     "systemctl is-active kubelet" 2>/dev/null || true)
@@ -88,7 +88,7 @@ else
     pass "Pod probe is Running on $NODE"
     SCORE=$((SCORE + 5))
   else
-    fail "Pod probe is Running on $NODE (phase '$probe_state', node '$probe_node')"
+    fail "Pod probe is Running on $NODE" "phase Running on node $NODE" "phase '${probe_state:-none}' on node '${probe_node:-none}'"
   fi
 fi
 
@@ -110,7 +110,7 @@ if scheduler_ready; then
   pass "The kube-scheduler static Pod is Ready"
   SCORE=$((SCORE + 12))
 else
-  fail "The kube-scheduler static Pod is not Ready"
+  fail "The kube-scheduler static Pod is Ready" "at least 1 Ready kube-scheduler Pod" "none found"
 fi
 
 if kubectl -n "$NS_SCHED" get deployment pending >/dev/null 2>&1; then
@@ -164,8 +164,13 @@ SA="system:serviceaccount:$NS_RBAC:report-runner"
 can_list_pods=$(timeout 20 kubectl auth can-i list pods --as="$SA" -n "$NS_RBAC" 2>/dev/null || true)
 award_eq 4 "ServiceAccount report-runner can list Pods in $NS_RBAC" "$can_list_pods" "yes"
 
-can_get_secrets=$(timeout 20 kubectl auth can-i get secrets --as="$SA" -n "$NS_RBAC" 2>/dev/null || true)
-award_eq 4 "ServiceAccount report-runner cannot get Secrets in $NS_RBAC" "$can_get_secrets" "no"
+sa_exists=$(kubectl -n "$NS_RBAC" get serviceaccount report-runner -o name 2>/dev/null || true)
+if [[ -n "$sa_exists" ]]; then
+  can_get_secrets=$(timeout 20 kubectl auth can-i get secrets --as="$SA" -n "$NS_RBAC" 2>/dev/null || true)
+  award_eq 4 "ServiceAccount report-runner cannot get Secrets in $NS_RBAC" "$can_get_secrets" "no"
+else
+  fail "ServiceAccount report-runner cannot get Secrets in $NS_RBAC" "ServiceAccount report-runner exists and cannot get Secrets" "ServiceAccount not found"
+fi
 
 # ---------------------------------------------------------------------------
 # Task 5 - storage (20 points)
@@ -201,6 +206,6 @@ award_eq 4 "PV data-pv keeps its 1Gi capacity" "$pv_capacity" "1Gi"
 echo
 printf 'Score: %d/100\n' "$SCORE"
 if [[ "$SCORE" -ne 100 && "$FAIL_COUNT" -eq 0 ]]; then
-  fail "Final score is $SCORE/100; every criterion must pass"
+  fail "Final score is 100/100" "100/100" "$SCORE/100"
 fi
 summary

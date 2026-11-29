@@ -23,7 +23,7 @@ check_eq "Deployment catalog uses the approved image nginx:1.27-alpine" \
 if wait_deployment "$NS" catalog 90; then
   pass "Deployment catalog is 2/2 Ready"
 else
-  fail "Deployment catalog is not 2/2 Ready"
+  fail "Deployment catalog becomes 2/2 Ready" "readyReplicas=2" "not ready within 90 s"
 fi
 
 pull_error_pods() {
@@ -33,6 +33,11 @@ pull_error_pods() {
 }
 no_pull_errors() { [[ -z "$(pull_error_pods)" ]]; }
 wait_until 30 no_pull_errors || true
-check_eq "No Pod is in ImagePullBackOff or ErrImagePull" "$(pull_error_pods)" ""
+catalog_pods=$(kubectl -n "$NS" get pods -l app=catalog -o name 2>/dev/null || true)
+if [[ -n "$catalog_pods" ]]; then
+  check_eq "No Pod is in ImagePullBackOff or ErrImagePull" "$(pull_error_pods)" ""
+else
+  fail "No Pod is in ImagePullBackOff or ErrImagePull" "at least one Pod of Deployment catalog to inspect" "not found"
+fi
 
 summary

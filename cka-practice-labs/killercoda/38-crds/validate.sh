@@ -1,11 +1,21 @@
 #!/usr/bin/env bash
-set -euo pipefail
-STATE_DIR="${CKA_STATE_DIR:-$HOME/.cka-labs}"
-mkdir -p "$STATE_DIR"
+# Validates the "CRDs" exercise.
+set -o pipefail
 
-test -s $HOME/resources.yaml
-grep -q 'cert-manager.io' $HOME/resources.yaml
-test -s $HOME/subject.yaml
-grep -qi 'Certificate' $HOME/subject.yaml
-grep -qi 'subject' $HOME/subject.yaml
-echo "cert-manager CRD list and subject field documentation present."
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../../lib/common.sh"
+
+RESOURCES_FILE="$HOME/resources.yaml"
+SUBJECT_FILE="$HOME/subject.yaml"
+
+check "~/resources.yaml exists and is not empty" test -s "$RESOURCES_FILE"
+check_contains "~/resources.yaml lists cert-manager.io CRDs" \
+  "$(cat "$RESOURCES_FILE" 2>/dev/null || true)" "cert-manager.io"
+
+check "~/subject.yaml exists and is not empty" test -s "$SUBJECT_FILE"
+check "~/subject.yaml documents the Certificate kind" \
+  bash -c '[[ -f "$1" ]] && grep -qi "Certificate" "$1"' _ "$SUBJECT_FILE"
+check "~/subject.yaml documents the subject field" \
+  bash -c '[[ -f "$1" ]] && grep -qi "subject" "$1"' _ "$SUBJECT_FILE"
+
+summary

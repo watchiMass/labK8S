@@ -81,7 +81,7 @@ fi
 
 # --- HTTP through the Ingress ---------------------------------------------
 if [[ -z "$node_ip" || -z "$node_port" ]]; then
-  fail "Could not determine the node IP / ingress HTTP NodePort; run setup.sh first"
+  fail "Node IP and ingress HTTP NodePort are available" "both values resolved / setup.sh has been run" "node_ip='${node_ip:-}', node_port='${node_port:-}'"
 else
   body_a=$(timeout 20 kubectl -n "$NS" exec client -- \
     curl -fsS --max-time 5 -H 'Host: apps.example.com' \

@@ -11,7 +11,7 @@ NS=cka-a05
 NODE_FILE="$SCRIPT_DIR/node.txt"
 
 if [[ ! -s "$NODE_FILE" ]]; then
-  fail "node.txt is missing; run setup.sh first"
+  fail "node.txt present and non-empty" "resource exists / setup.sh has been run" "not found or empty"
   summary
 fi
 
@@ -39,7 +39,7 @@ done
 if [[ "$running_on_node" -ge 1 ]]; then
   pass "DaemonSet node-agent has $running_on_node Running Pod(s) on $NODE"
 else
-  fail "DaemonSet node-agent has no Running Pod on $NODE"
+  fail "DaemonSet node-agent has a Running Pod on $NODE" "at least 1 Running Pod" "0 Running Pods"
 fi
 
 summary

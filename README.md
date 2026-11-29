@@ -81,13 +81,19 @@ export CKA_VNC_PASSWORD='cka-lab1'       # VNC (8 characters max)
 
 ### Copy/paste
 
+The clipboard is bidirectional between the host browser and the remote desktop.
+
 - In the terminal: `Ctrl+Shift+C` / `Ctrl+Shift+V`.
-- From the ExamUI: the "Copy to desktop" buttons send the text to the
-  remote clipboard; then paste with `Ctrl+Shift+V` in the terminal.
-- For text copied in the host's browser, open noVNC's Clipboard side panel
-  and paste it into its text area. Leave the area (for example
-  with Tab) to send it to the desktop. To retrieve text, copy it in the
-  desktop and then copy it from this noVNC panel.
+- In the task pane: select any text or code and press `Ctrl+C`; the selection is
+  also pushed to the remote clipboard. Paste it in the desktop with
+  `Ctrl+Shift+V`.
+- The "Copy to desktop" button on each code block sends that block to the
+  remote clipboard. "Copy task" sends the whole task.
+- The "Copy from desktop" button reads the remote clipboard and copies it to
+  the host browser. Copy the text in the desktop first.
+- The noVNC Clipboard side panel remains available as a manual fallback in
+  both directions: paste text there and leave the area to send it to the
+  desktop; or copy text in the desktop and read it from that panel.
 - Over RDP, the clipboard works directly between the host and the session.
 
 ### Firefox
@@ -116,6 +122,11 @@ cd ~/cka-practice-labs/killercoda/01-pod-basics
 
 The ExamUI displays the question and a "Lab helper" box with these commands.
 The `killercoda` series appears there as a fifth category.
+
+`validate.sh` prints one `✔ PASSED` or `✘ FAILED` line per requirement, with
+the expected and actual value on failure, then `X/Y checks passed`; it exits
+`0` only when every check passes. Colors are disabled when the output is not a
+terminal or `NO_COLOR` is set.
 
 The GitHub repository is cloned on the host; the `~/cka-practice-labs` copy in the VM
 is a mirror without Git metadata. To fetch changes pushed to
@@ -197,7 +208,7 @@ the account password, the other two update the VNC password).
 ## Troubleshooting
 
 ```bash
-vagrant ssh cp1 -c 'systemctl status exam-xvfb exam-desktop exam-vnc exam-novnc exam-console xrdp'
+vagrant ssh cp1 -c 'systemctl status exam-xvfb exam-desktop exam-clipboard exam-vnc exam-novnc exam-console xrdp'
 vagrant ssh cp1 -c 'journalctl -u exam-desktop -u exam-console -n 100 --no-pager'
 ```
 

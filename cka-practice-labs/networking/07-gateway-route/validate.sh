@@ -57,10 +57,12 @@ if [[ -z "$canary_weight" ]]; then
   # An omitted weight defaults to 1, i.e. 100% of the traffic.
   canary_weight="1"
 fi
-if [[ "$canary_weight" == "100" || "$canary_weight" == "1" ]]; then
+if [[ -z "$canary_line" ]]; then
+  fail "Rule /canary sends 100% of the traffic to canary" "a /canary rule with a canary backend" "no /canary rule found"
+elif [[ "$canary_weight" == "100" || "$canary_weight" == "1" ]]; then
   pass "Rule /canary sends 100% of the traffic to canary"
 else
-  fail "Rule /canary must send 100% of the traffic to canary (got weight '$canary_weight')"
+  fail "Rule /canary sends 100% of the traffic to canary" "weight 100 (or default 1)" "weight $canary_weight"
 fi
 
 root_count=$(printf '%s' "$root_line" | tr ',' '\n' | sed '/^$/d' | wc -l | tr -d ' ')
@@ -69,10 +71,14 @@ check_contains "Rule / sends 90% to Service stable on port 80" "$root_line" "sta
 check_contains "Rule / sends 10% to Service canary on port 80" "$root_line" "canary:80:10"
 
 # --- Path match types -------------------------------------------------------
-path_types=$(kubectl -n "$NS" get httproute split \
-  -o jsonpath='{range .spec.rules[*]}{.matches[0].path.type}{"\n"}{end}' 2>/dev/null || true)
-bad_types=$(printf '%s\n' "$path_types" | sed '/^$/d' | grep -v '^PathPrefix$' || true)
-check_eq "All path matches use PathPrefix (or the default)" "$bad_types" ""
+if [[ -z "$rule_dump" ]]; then
+  fail "All path matches use PathPrefix (or the default)" "HTTPRoute split with rules using PathPrefix or the default" "no rules found"
+else
+  path_types=$(kubectl -n "$NS" get httproute split \
+    -o jsonpath='{range .spec.rules[*]}{.matches[0].path.type}{"\n"}{end}' 2>/dev/null || true)
+  bad_types=$(printf '%s\n' "$path_types" | sed '/^$/d' | grep -v '^PathPrefix$' || true)
+  check_eq "All path matches use PathPrefix (or the default)" "$bad_types" ""
+fi
 
 # --- Backend Services -------------------------------------------------------
 for svc in stable canary; do

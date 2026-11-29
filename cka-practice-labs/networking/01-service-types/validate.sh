@@ -46,7 +46,7 @@ for svc in web-cluster web-node web-headless; do
   if [[ "${count:-0}" -ge 2 ]]; then
     pass "Service $svc publishes $count ready endpoint(s)"
   else
-    fail "Service $svc publishes ${count:-0} endpoint(s), expected 2"
+    fail "Service $svc publishes at least 2 ready endpoints" "2 or more ready endpoints" "${count:-0}"
   fi
 done
 
@@ -67,7 +67,7 @@ if [[ -n "$node" ]]; then
 fi
 
 if [[ -z "$node_ip" ]]; then
-  fail "Could not determine a node IP for the NodePort check"
+  fail "Node IP is available for the NodePort check" "node InternalIP resolved / setup.sh has been run" "not found"
 else
   nodeport_code=$(timeout 20 kubectl -n "$NS" exec client -- \
     curl -fsS --max-time 5 -o /dev/null -w '%{http_code}' \
@@ -82,7 +82,7 @@ pod_ips=$(kubectl -n "$NS" get pods -l app=web \
 ip_count=$(printf '%s\n' "$pod_ips" | sed '/^$/d' | wc -l | tr -d ' ')
 
 if [[ "${ip_count:-0}" -lt 2 ]]; then
-  fail "Expected 2 web Pod IPs, found ${ip_count:-0}"
+  fail "Both web Pod IPs are available for the headless DNS check" "2 Pod IPs" "${ip_count:-0}"
 else
   dns_out=$(timeout 20 kubectl -n "$NS" exec dns-client -- \
     nslookup "web-headless.$NS.svc.cluster.local" 2>&1 || true)

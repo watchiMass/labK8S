@@ -35,10 +35,12 @@ check_eq "Service web-lb exposes port 80" "$svc_port" "80"
 
 svc_target=$(kubectl -n "$NS" get service web-lb \
   -o jsonpath='{.spec.ports[0].targetPort}' 2>/dev/null || true)
-if [[ -z "$svc_target" || "$svc_target" == "80" ]]; then
+if [[ -z "$svc_type" ]]; then
+  fail "Service web-lb targets port 80" "Service web-lb exists and targets port 80" "Service not found"
+elif [[ -z "$svc_target" || "$svc_target" == "80" ]]; then
   pass "Service web-lb targets port 80"
 else
-  fail "Service web-lb targets port '$svc_target', expected 80"
+  fail "Service web-lb targets port 80" "80" "$svc_target"
 fi
 
 selector=$(kubectl -n "$NS" get service web-lb \
@@ -60,17 +62,17 @@ for _ in $(seq 1 30); do
 done
 
 if [[ -z "$ext_ip" ]]; then
-  fail "Service web-lb has no EXTERNAL-IP (still pending)"
+  fail "Service web-lb has an EXTERNAL-IP" "an IP from $POOL_RANGE" "none (still pending)"
 else
   if [[ "$ext_ip" == 192.168.56.* ]]; then
     last_octet="${ext_ip##*.}"
     if [[ "$last_octet" =~ ^[0-9]+$ ]] && (( 10#$last_octet >= 200 && 10#$last_octet <= 210 )); then
       pass "Service web-lb has EXTERNAL-IP $ext_ip inside $POOL_RANGE"
     else
-      fail "Service web-lb EXTERNAL-IP $ext_ip is outside $POOL_RANGE"
+      fail "Service web-lb EXTERNAL-IP is inside $POOL_RANGE" "an IP within $POOL_RANGE" "$ext_ip"
     fi
   else
-    fail "Service web-lb EXTERNAL-IP $ext_ip is outside $POOL_RANGE"
+    fail "Service web-lb EXTERNAL-IP is inside $POOL_RANGE" "an IP within $POOL_RANGE" "$ext_ip"
   fi
 fi
 

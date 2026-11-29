@@ -15,7 +15,7 @@ info "Validating the etcd snapshot, the restored ConfigMap and the control plane
 if [[ -s "$SNAPSHOT" ]]; then
   pass "Snapshot etcd-backup.db exists and is not empty"
 else
-  fail "Snapshot etcd-backup.db is missing or empty"
+  fail "Snapshot etcd-backup.db exists and is not empty" "resource exists / setup.sh has been run" "not found or empty"
 fi
 
 # Optional integrity check: only run it when etcdutl is available.
@@ -31,7 +31,7 @@ if [[ -n "$ETCDUTL_BIN" && -s "$SNAPSHOT" ]]; then
     && sudo -n "$ETCDUTL_BIN" snapshot status "$SNAPSHOT" >/dev/null 2>&1; then
     pass "etcdutl can read the snapshot"
   else
-    fail "etcd-backup.db is not a valid etcd snapshot (etcdutl snapshot status failed)"
+    fail "etcd-backup.db is a valid etcd snapshot" "etcdutl snapshot status succeeds" "etcdutl snapshot status failed"
   fi
 else
   info "etcdutl not available; skipping the optional snapshot integrity check."
@@ -52,7 +52,7 @@ check_eq "kube-apiserver static Pod is Ready" "$apiserver_ready" "True"
 if kubectl get --raw=/readyz --request-timeout=10s >/dev/null 2>&1; then
   pass "The Kubernetes API answers /readyz"
 else
-  fail "The Kubernetes API does not answer /readyz"
+  fail "The Kubernetes API answers /readyz" "/readyz returns ok" "request failed"
 fi
 
 summary

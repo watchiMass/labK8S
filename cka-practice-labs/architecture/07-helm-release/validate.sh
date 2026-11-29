@@ -25,7 +25,7 @@ history_count=$(printf '%s\n' "$history_out" \
 if [[ "$history_count" -ge 3 ]]; then
   pass "Release history contains at least 3 revisions ($history_count found)"
 else
-  fail "Release history contains $history_count revision(s), expected at least 3"
+  fail "Release history contains at least 3 revisions" ">= 3" "$history_count"
 fi
 
 values_yaml=$(helm -n "$NS" get values storefront 2>/dev/null || true)

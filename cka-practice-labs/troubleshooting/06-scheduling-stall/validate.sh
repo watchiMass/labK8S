@@ -13,7 +13,7 @@ info "Validating the kube-scheduler and the pending-app Deployment..."
 sched_pod=$(kubectl -n kube-system get pods -l component=kube-scheduler \
   -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
 if [[ -z "$sched_pod" ]]; then
-  fail "No kube-scheduler static Pod found in namespace kube-system"
+  fail "kube-scheduler static Pod exists in kube-system" "a Pod matching label component=kube-scheduler" "not found"
 else
   sched_ready=$(kubectl -n kube-system get pod "$sched_pod" \
     -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)

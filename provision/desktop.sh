@@ -8,7 +8,7 @@ apt-get update
 apt-get install -y \
   xfce4 xfce4-goodies xfce4-terminal thunar xfce4-screenshooter xfce4-xkb-plugin \
   onboard xrdp xorgxrdp xauth dbus-x11 dbus-user-session \
-  xvfb x11vnc novnc websockify \
+  xvfb x11vnc novnc websockify autocutsel \
   python3-markdown librsvg2-bin x11-xserver-utils x11-utils libglib2.0-bin \
   greybird-gtk-theme adwaita-icon-theme fonts-dejavu-core
 

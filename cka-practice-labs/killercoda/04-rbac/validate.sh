@@ -1,33 +1,26 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -o pipefail
 
-SA="system:serviceaccount:exercise-04:dev-sa"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../../lib/common.sh"
 
-expect_yes() {
-  local desc="$1"
-  shift
-  if ! kubectl auth can-i "$@" --as="$SA" >/dev/null 2>&1; then
-    echo "FAILED: expected 'yes' - $desc" >&2
-    exit 1
-  fi
-  echo "OK (yes): $desc"
+need_kubectl
+
+sa_cannot() {
+  kubectl get serviceaccount dev-sa -n exercise-04 >/dev/null 2>&1 || return 1
+  [[ "$(kubectl auth can-i "$@" --as=system:serviceaccount:exercise-04:dev-sa 2>/dev/null)" == "no" ]]
 }
 
-expect_no() {
-  local desc="$1"
-  shift
-  if kubectl auth can-i "$@" --as="$SA" >/dev/null 2>&1; then
-    echo "FAILED: expected 'no' - $desc" >&2
-    exit 1
-  fi
-  echo "OK (no): $desc"
-}
+check "ServiceAccount dev-sa can list pods in exercise-04" bash -c '[[ "$(kubectl auth can-i list pods -n exercise-04 --as=system:serviceaccount:exercise-04:dev-sa 2>/dev/null)" == "yes" ]]'
 
-expect_yes "list pods in exercise-04" list pods -n exercise-04
-expect_no "list pods in default" list pods -n default
-expect_yes "list nodes via the ClusterRoleBinding" list nodes
-expect_no "delete services in exercise-04" delete services -n exercise-04
-expect_no "delete deployments in exercise-04" delete deployments -n exercise-04
+check "ServiceAccount dev-sa cannot list pods in default" sa_cannot list pods -n default
 
-kubectl auth can-i --list --as="$SA" -n exercise-04 >/dev/null
-echo "All RBAC checks passed."
+check "ServiceAccount dev-sa can list nodes via the ClusterRoleBinding" bash -c '[[ "$(kubectl auth can-i list nodes --as=system:serviceaccount:exercise-04:dev-sa 2>/dev/null)" == "yes" ]]'
+
+check "ServiceAccount dev-sa cannot delete services in exercise-04" sa_cannot delete services -n exercise-04
+
+check "ServiceAccount dev-sa cannot delete deployments in exercise-04" sa_cannot delete deployments -n exercise-04
+
+check "kubectl auth can-i --list works for dev-sa" bash -c 'kubectl auth can-i --list --as=system:serviceaccount:exercise-04:dev-sa -n exercise-04 >/dev/null 2>&1'
+
+summary

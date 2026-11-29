@@ -1,26 +1,45 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -o pipefail
 
-kubectl wait --for=condition=complete job/cleanup-job --timeout=180s
-kubectl get job cleanup-job -o json | python3 -c '
-import json, sys
-j = json.load(sys.stdin)
-assert j["spec"]["completions"] == 3, j["spec"]["completions"]
-assert j.get("status", {}).get("succeeded", 0) == 3, j.get("status", {})
-'
-kubectl logs job/cleanup-job | grep -Fq 'Cleanup complete'
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../../lib/common.sh"
 
-kubectl get cronjob hourly-backup -o json | python3 -c '
-import json, sys
-s = json.load(sys.stdin)["spec"]
-assert s["schedule"] == "0 * * * *", s["schedule"]
-assert s["successfulJobsHistoryLimit"] == 3, s["successfulJobsHistoryLimit"]
-container = s["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]
-cmd = container.get("command", []) + container.get("args", [])
-text = " ".join(cmd)
-assert "date" in text and "Backup complete" in text, cmd
-'
+need_kubectl
 
-kubectl wait --for=condition=complete job/manual-backup-check --timeout=120s
-kubectl logs job/manual-backup-check | grep -Fq 'Backup complete'
-echo "Job and CronJob are compliant, including the manual-backup-check Job."
+kubectl wait --for=condition=complete job/cleanup-job --timeout=180s >/dev/null 2>&1 || true
+
+value=$(kubectl get job cleanup-job \
+  -o jsonpath='{.status.conditions[?(@.type=="Complete")].status}' 2>/dev/null || true)
+check_eq "Job cleanup-job completed" "$value" "True"
+
+value=$(kubectl get job cleanup-job -o jsonpath='{.spec.completions}' 2>/dev/null || true)
+check_eq "Job cleanup-job requires 3 completions" "$value" "3"
+
+value=$(kubectl get job cleanup-job -o jsonpath='{.status.succeeded}' 2>/dev/null || true)
+check_eq "Job cleanup-job has 3 successful runs" "$value" "3"
+
+value=$(kubectl logs job/cleanup-job 2>/dev/null || true)
+check_contains "Job cleanup-job logs 'Cleanup complete'" "$value" "Cleanup complete"
+
+value=$(kubectl get cronjob hourly-backup -o jsonpath='{.spec.schedule}' 2>/dev/null || true)
+check_eq "CronJob hourly-backup uses schedule 0 * * * *" "$value" "0 * * * *"
+
+value=$(kubectl get cronjob hourly-backup -o jsonpath='{.spec.successfulJobsHistoryLimit}' 2>/dev/null || true)
+check_eq "CronJob hourly-backup keeps 3 successful Jobs" "$value" "3"
+
+value=$(kubectl get cronjob hourly-backup \
+  -o jsonpath='{.spec.jobTemplate.spec.template.spec.containers[0].command[*]} {.spec.jobTemplate.spec.template.spec.containers[0].args[*]}' \
+  2>/dev/null || true)
+check_contains "CronJob hourly-backup runs date" "$value" "date"
+check_contains "CronJob hourly-backup logs 'Backup complete'" "$value" "Backup complete"
+
+kubectl wait --for=condition=complete job/manual-backup-check --timeout=120s >/dev/null 2>&1 || true
+
+value=$(kubectl get job manual-backup-check \
+  -o jsonpath='{.status.conditions[?(@.type=="Complete")].status}' 2>/dev/null || true)
+check_eq "Job manual-backup-check completed" "$value" "True"
+
+value=$(kubectl logs job/manual-backup-check 2>/dev/null || true)
+check_contains "Job manual-backup-check logs 'Backup complete'" "$value" "Backup complete"
+
+summary

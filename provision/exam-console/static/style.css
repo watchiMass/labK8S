@@ -146,6 +146,7 @@ select {
 }
 
 .question-content {
+  user-select: text;
   padding: 16px 20px 8px;
   font-size: 14px;
   line-height: 1.58;

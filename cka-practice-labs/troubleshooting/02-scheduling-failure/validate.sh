@@ -14,7 +14,7 @@ if [[ -f "$SCRIPT_DIR/node.txt" ]]; then
   NODE=$(cat "$SCRIPT_DIR/node.txt")
 fi
 if [[ -z "$NODE" ]]; then
-  fail "node.txt is missing; run setup.sh first"
+  fail "node.txt exists" "resource exists / setup.sh has been run" "not found"
   summary
 fi
 
@@ -36,7 +36,7 @@ check_eq "Deployment batch-worker has 1 ready replica" "$ready" "1"
 pod=$(kubectl -n "$NS" get pods -l app=batch-worker \
   -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
 if [[ -z "$pod" ]]; then
-  fail "No Pod found for Deployment batch-worker"
+  fail "Pod for Deployment batch-worker exists" "a Pod matching label app=batch-worker" "not found"
 else
   phase=$(pod_phase "$NS" "$pod")
   check_eq "Pod $pod is Running" "$phase" "Running"

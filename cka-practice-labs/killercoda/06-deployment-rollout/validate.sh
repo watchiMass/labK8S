@@ -1,21 +1,32 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -o pipefail
 
-kubectl get deployment webapp -n exercise-06 -o json | python3 -c '
-import json, sys
-d = json.load(sys.stdin)
-assert d["spec"]["replicas"] == 3, d["spec"]["replicas"]
-strategy = d["spec"]["strategy"]
-assert strategy["type"] == "RollingUpdate", strategy
-rolling = strategy["rollingUpdate"]
-assert int(rolling["maxSurge"]) == 1, rolling
-assert int(rolling["maxUnavailable"]) == 0, rolling
-image = d["spec"]["template"]["spec"]["containers"][0]["image"]
-assert image == "nginx:1.28", image
-annotations = d["metadata"].get("annotations", {})
-assert annotations.get("kubernetes.io/change-cause"), annotations
-status = d.get("status", {})
-assert status.get("readyReplicas", 0) == 3, status
-'
-kubectl rollout history deployment/webapp -n exercise-06
-echo "Deployment webapp compliant: 3 replicas, RollingUpdate 1/0, image restored to nginx:1.28."
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../../lib/common.sh"
+
+need_kubectl
+
+NS=exercise-06
+
+value=$(kubectl get deployment webapp -n "$NS" -o jsonpath='{.spec.replicas}' 2>/dev/null || true)
+check_eq "Deployment webapp has 3 replicas" "$value" "3"
+
+value=$(kubectl get deployment webapp -n "$NS" -o jsonpath='{.spec.strategy.type}' 2>/dev/null || true)
+check_eq "Deployment webapp uses the RollingUpdate strategy" "$value" "RollingUpdate"
+
+value=$(kubectl get deployment webapp -n "$NS" -o jsonpath='{.spec.strategy.rollingUpdate.maxSurge}' 2>/dev/null || true)
+check_eq "Deployment webapp sets maxSurge to 1" "$value" "1"
+
+value=$(kubectl get deployment webapp -n "$NS" -o jsonpath='{.spec.strategy.rollingUpdate.maxUnavailable}' 2>/dev/null || true)
+check_eq "Deployment webapp sets maxUnavailable to 0" "$value" "0"
+
+value=$(kubectl get deployment webapp -n "$NS" -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || true)
+check_eq "Deployment webapp runs image nginx:1.28" "$value" "nginx:1.28"
+
+value=$(kubectl get deployment webapp -n "$NS" -o jsonpath='{.metadata.annotations.kubernetes\.io/change-cause}' 2>/dev/null || true)
+check "Deployment webapp has a change-cause annotation" test -n "$value"
+
+value=$(kubectl get deployment webapp -n "$NS" -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)
+check_eq "Deployment webapp has 3 ready replicas" "$value" "3"
+
+summary

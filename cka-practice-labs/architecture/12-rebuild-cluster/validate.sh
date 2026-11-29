@@ -16,7 +16,7 @@ check_deployment_ready() {
   if [[ -n "$want" && "$want" -gt 0 && "$ready" == "$want" ]]; then
     pass "$label is Ready ($ready/$want)"
   else
-    fail "$label is not Ready (got '${ready:-none}/${want:-none}', want all replicas Ready)"
+    fail "$label is Ready" "all replicas Ready" "${ready:-none}/${want:-none} ready"
   fi
 }
 
@@ -29,17 +29,17 @@ check_daemonset_ready() {
   if [[ -n "$want" && "$want" -gt 0 && "$ready" == "$want" ]]; then
     pass "$label DaemonSet is Ready ($ready/$want)"
   else
-    fail "$label DaemonSet is not Ready (got '${ready:-none}/${want:-none}', want all scheduled pods Ready)"
+    fail "$label DaemonSet is Ready" "all scheduled pods Ready" "${ready:-none}/${want:-none} ready"
   fi
 }
 
 if ! command -v kubectl >/dev/null 2>&1; then
-  fail "kubectl is not installed or not in PATH."
+  fail "kubectl available in PATH" "command found" "not found"
   summary
 fi
 
 if ! kubectl get --raw=/readyz --request-timeout=5s >/dev/null 2>&1; then
-  fail "Kubernetes API is not reachable with the current kubeconfig. Copy /etc/kubernetes/admin.conf to \$HOME/.kube/config after rebuilding."
+  fail "Kubernetes API reachable with the current kubeconfig" "GET /readyz succeeds" "unreachable; copy /etc/kubernetes/admin.conf to \$HOME/.kube/config after rebuilding"
   summary
 fi
 
@@ -49,7 +49,7 @@ check_contains "The Kubernetes API reports ready" "$readyz" "ok"
 nodes="$(kubectl get nodes \
   -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null | sed '/^$/d')"
 if [[ -z "$nodes" ]]; then
-  fail "No nodes are registered in the cluster."
+  fail "Nodes are registered in the cluster" ">= 1 node" "0 nodes"
   summary
 fi
 
@@ -83,7 +83,7 @@ dns_rc=$?
 if [[ "$dns_rc" -eq 0 && "$dns_output" == *"kubernetes.default.svc.cluster.local"* ]]; then
   pass "DNS resolution works from Deployment cka-a12/smoke"
 else
-  fail "DNS resolution from Deployment cka-a12/smoke failed (exit code $dns_rc)"
+  fail "DNS resolution works from Deployment cka-a12/smoke" "nslookup resolves kubernetes.default.svc.cluster.local (exit 0)" "exit code $dns_rc"
 fi
 
 summary

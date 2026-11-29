@@ -25,16 +25,19 @@ check_eq "Service external-api exposes port 80" "$svc_port" "80"
 
 selector=$(kubectl -n "$NS" get service external-api \
   -o jsonpath='{.spec.selector}' 2>/dev/null || true)
-if [[ -z "$selector" ]]; then
+svc_exists=$(kubectl -n "$NS" get service external-api -o name 2>/dev/null || true)
+if [[ -z "$svc_exists" ]]; then
+  fail "Service external-api has no selector" "Service exists with an empty selector" "Service not found"
+elif [[ -z "$selector" ]]; then
   pass "Service external-api has no selector"
 else
-  fail "Service external-api must not have a selector (got '$selector')"
+  fail "Service external-api has no selector" "selector empty" "$selector"
 fi
 
 # --- Target Pod IP ---------------------------------------------------------
 target_ip=$(cat "$TARGET_FILE" 2>/dev/null || true)
 if [[ -z "$target_ip" ]]; then
-  fail "$TARGET_FILE is missing or empty; run setup.sh first"
+  fail "Target Pod IP file $TARGET_FILE is present" "file exists / setup.sh has been run" "not found"
 fi
 
 # --- EndpointSlice ---------------------------------------------------------
@@ -44,7 +47,7 @@ slice_count=$(kubectl -n "$NS" get endpointslices \
 if [[ "${slice_count:-0}" -ge 1 ]]; then
   pass "An EndpointSlice labelled kubernetes.io/service-name=external-api exists"
 else
-  fail "No EndpointSlice labelled kubernetes.io/service-name=external-api was found"
+  fail "An EndpointSlice labelled kubernetes.io/service-name=external-api exists" "at least 1 EndpointSlice" "${slice_count:-0} EndpointSlice(s)"
 fi
 
 addresses=$(kubectl -n "$NS" get endpointslices \
@@ -57,7 +60,7 @@ if [[ -n "$target_ip" ]]; then
   if [[ "${addr_count:-0}" -eq 1 && "$addresses" == "$target_ip" ]]; then
     pass "EndpointSlice contains exactly the target Pod IP $target_ip"
   else
-    fail "EndpointSlice addresses ('${addresses:-none}') do not match exactly the target Pod IP $target_ip"
+    fail "EndpointSlice addresses match exactly the target Pod IP" "only $target_ip" "${addresses:-none}"
   fi
 fi
 

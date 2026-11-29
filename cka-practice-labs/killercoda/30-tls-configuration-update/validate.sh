@@ -1,26 +1,38 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -o pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../../lib/common.sh"
+
+need_kubectl
 
 NAMESPACE=exercise-30
 PORT="${PORT:-18443}"
-CONFIG="$(kubectl get configmap tls-config -n "$NAMESPACE" -o jsonpath='{.data.nginx\.conf}')"
-PROTOCOLS="$(grep -Eo 'ssl_protocols[^;]*;' <<< "$CONFIG" | sed -E 's/ssl_protocols[[:space:]]*//; s/;//')"
-for proto in TLSv1.2 TLSv1.3; do
-  grep -qE "(^|[[:space:]])$proto([[:space:]]|$)" <<< "$PROTOCOLS" || {
-    echo "Protocol $proto is missing from ssl_protocols" >&2
-    exit 1
-  }
-done
-if grep -qE '(^|[[:space:]])(TLSv1\.0|TLSv1\.1|SSLv3)([[:space:]]|$)' <<< "$PROTOCOLS"; then
-  echo "A deprecated TLS protocol is still enabled" >&2
-  exit 1
-fi
-kubectl rollout status deployment/tls-web -n "$NAMESPACE" --timeout=120s
 
+CONFIG="$(kubectl get configmap tls-config -n "$NAMESPACE" -o jsonpath='{.data.nginx\.conf}' 2>/dev/null || true)"
+PROTOCOLS="$(grep -Eo 'ssl_protocols[^;]*;' <<< "$CONFIG" | sed -E 's/ssl_protocols[[:space:]]*//; s/;//' || true)"
+
+check "ssl_protocols enables TLSv1.2" \
+  bash -c '[[ "$1" =~ (^|[[:space:]])TLSv1\.2([[:space:]]|$) ]]' _ "$PROTOCOLS"
+
+check "ssl_protocols enables TLSv1.3" \
+  bash -c '[[ "$1" =~ (^|[[:space:]])TLSv1\.3([[:space:]]|$) ]]' _ "$PROTOCOLS"
+
+deprecated_protocols_disabled() {
+  [[ -n "$PROTOCOLS" ]] || return 1
+  ! [[ "$PROTOCOLS" =~ (^|[[:space:]])(TLSv1\.0|TLSv1\.1|SSLv3)([[:space:]]|$) ]]
+}
+
+check "ssl_protocols disables TLSv1.0, TLSv1.1 and SSLv3" deprecated_protocols_disabled
+
+check "Deployment tls-web is rolled out" \
+  kubectl rollout status deployment/tls-web -n "$NAMESPACE" --timeout=120s
+
+PORT_FORWARD_LOG=/tmp/cka-exercise-30-port-forward.log
 kubectl port-forward --address 127.0.0.1 \
-  -n "$NAMESPACE" service/tls-service "$PORT:443" >/tmp/cka-exercise-30-port-forward.log 2>&1 &
+  -n "$NAMESPACE" service/tls-service "$PORT:443" >"$PORT_FORWARD_LOG" 2>&1 &
 PORT_FORWARD_PID=$!
-trap 'kill "$PORT_FORWARD_PID" 2>/dev/null || true; rm -f /tmp/cka-exercise-30-port-forward.log' EXIT
+trap 'kill "$PORT_FORWARD_PID" 2>/dev/null || true; rm -f "$PORT_FORWARD_LOG"' EXIT
 
 ready=false
 for _ in {1..20}; do
@@ -30,12 +42,19 @@ for _ in {1..20}; do
   fi
   sleep 1
 done
-if [[ "$ready" != true ]]; then
-  cat /tmp/cka-exercise-30-port-forward.log >&2
-  echo "The port-forward did not start." >&2
-  exit 1
+
+if [[ "$ready" == true ]]; then
+  pass "Port-forward to tls-service is reachable on 127.0.0.1:$PORT"
+else
+  cat "$PORT_FORWARD_LOG" >&2
+  fail "Port-forward to tls-service is reachable on 127.0.0.1:$PORT" \
+    "TCP port accepting connections" "port-forward did not start"
 fi
 
-curl -ksS --connect-timeout 5 --tlsv1.2 --tls-max 1.2 "https://127.0.0.1:$PORT/" >/dev/null
-curl -ksS --connect-timeout 5 --tlsv1.3 --tls-max 1.3 "https://127.0.0.1:$PORT/" >/dev/null
-echo "TLS 1.2 and TLS 1.3 work."
+check "TLS 1.2 handshake succeeds" \
+  curl -ksS --connect-timeout 5 --tlsv1.2 --tls-max 1.2 "https://127.0.0.1:$PORT/"
+
+check "TLS 1.3 handshake succeeds" \
+  curl -ksS --connect-timeout 5 --tlsv1.3 --tls-max 1.3 "https://127.0.0.1:$PORT/"
+
+summary

@@ -6,7 +6,7 @@
 CKA_REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # shellcheck disable=SC2034
-if [[ -t 1 ]]; then
+if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
   C_RED=$'\033[0;31m'
   C_GREEN=$'\033[0;32m'
   C_YELLOW=$'\033[0;33m'
@@ -29,11 +29,16 @@ info() { printf '%s[*]%s %s\n' "$C_BLUE" "$C_RESET" "$*"; }
 warn() { printf '%s[!]%s %s\n' "$C_YELLOW" "$C_RESET" "$*"; }
 pass() {
   PASS_COUNT=$((PASS_COUNT + 1))
-  printf '%s[PASS]%s %s\n' "$C_GREEN" "$C_RESET" "$*"
+  printf '%s✔ PASSED%s  %s\n' "$C_GREEN" "$C_RESET" "$*"
 }
+# fail <label> [expected] [actual]
 fail() {
+  local desc="$1" expected="${2:-}" actual="${3:-}"
   FAIL_COUNT=$((FAIL_COUNT + 1))
-  printf '%s[FAIL]%s %s\n' "$C_RED" "$C_RESET" "$*"
+  printf '%s✘ FAILED%s  %s\n' "$C_RED" "$C_RESET" "$desc"
+  [[ -n "$expected" ]] && printf '    expected: %s\n' "$expected"
+  [[ -n "$actual" ]] && printf '    actual:   %s\n' "$actual"
+  return 0
 }
 die() {
   printf '%s[ERROR]%s %s\n' "$C_RED" "$C_RESET" "$*" >&2
@@ -41,30 +46,58 @@ die() {
 }
 
 summary() {
+  local total=$((PASS_COUNT + FAIL_COUNT))
   echo
   if [[ $FAIL_COUNT -eq 0 ]]; then
-    printf '%sAll checks passed (%d).%s\n' "$C_GREEN" "$PASS_COUNT" "$C_RESET"
+    printf '%s%d/%d checks passed%s\n' "$C_GREEN" "$PASS_COUNT" "$total" "$C_RESET"
     exit 0
   fi
-  printf '%s%d check(s) failed, %d passed.%s\n' "$C_RED" "$FAIL_COUNT" "$PASS_COUNT" "$C_RESET"
+  printf '%s%d/%d checks passed%s\n' "$C_RED" "$PASS_COUNT" "$total" "$C_RESET"
   exit 1
 }
 
+# check <label> <command> [args...]
+# Runs a predicate; the label describes the requirement. A failure reports the
+# exit code and the command output. Always returns 0 so the checklist continues.
+check() {
+  local desc="$1"
+  shift
+  local output rc detail
+  if output="$("$@" 2>&1)"; then
+    rc=0
+  else
+    rc=$?
+  fi
+  output="${output//$'\n'/ | }"
+  output="${output:0:400}"
+  if (( rc == 0 )); then
+    pass "$desc"
+  else
+    detail="exit $rc"
+    [[ -n "$output" ]] && detail+=" — $output"
+    fail "$desc" "command succeeds (exit 0)" "$detail"
+  fi
+}
+
+# check_eq <label> <actual> <expected>
 check_eq() {
   local desc="$1" got="${2:-}" want="${3:-}"
   if [[ "$got" == "$want" ]]; then
     pass "$desc"
   else
-    fail "$desc (got '${got}', want '${want}')"
+    fail "$desc" "$want" "${got:-<empty>}"
   fi
 }
 
+# check_contains <label> <actual text> <expected substring>
 check_contains() {
   local desc="$1" haystack="${2:-}" needle="${3:-}"
   if [[ "$haystack" == *"$needle"* ]]; then
     pass "$desc"
   else
-    fail "$desc (missing '$needle'; got '$haystack')"
+    local shown="${haystack:0:400}"
+    [[ ${#haystack} -gt 400 ]] && shown+="…"
+    fail "$desc" "contains '$needle'" "${shown:-<empty>}"
   fi
 }
 

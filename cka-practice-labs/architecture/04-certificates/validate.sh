@@ -17,10 +17,10 @@ if [[ -f "$EXP_FILE" ]]; then
   if grep -q 'apiserver' "$EXP_FILE"; then
     pass "cert-expiration.txt contains the apiserver certificate entry"
   else
-    fail "cert-expiration.txt does not contain an apiserver entry"
+    fail "cert-expiration.txt contains an apiserver entry" "a line mentioning 'apiserver'" "no matching entry"
   fi
 else
-  fail "cert-expiration.txt is missing from $SCRIPT_DIR"
+  fail "cert-expiration.txt exists in $SCRIPT_DIR" "resource exists / setup.sh has been run" "not found"
 fi
 
 info "Checking the API server certificate validity..."
@@ -38,7 +38,7 @@ fi
 if [[ $cert_check_ok -eq 0 ]]; then
   pass "apiserver.crt is valid for at least 300 more days"
 else
-  fail "apiserver.crt is not valid for at least 300 more days"
+  fail "apiserver.crt is valid for at least 300 more days" ">= 300 days remaining" "expires sooner or file unreadable"
 fi
 
 info "Checking the control-plane static Pods and the API..."
@@ -48,13 +48,13 @@ api_ready_count=$(kubectl -n kube-system get pods -l component=kube-apiserver \
 if [[ "${api_ready_count:-0}" -ge 1 ]]; then
   pass "The kube-apiserver static Pod is Ready"
 else
-  fail "The kube-apiserver static Pod is not Ready"
+  fail "The kube-apiserver static Pod is Ready" "Ready=True" "not Ready"
 fi
 
 if kubectl get --raw=/readyz >/dev/null 2>&1; then
   pass "kubectl get --raw=/readyz succeeds"
 else
-  fail "kubectl get --raw=/readyz does not succeed"
+  fail "kubectl get --raw=/readyz succeeds" "exit 0 (/readyz returns ok)" "request failed"
 fi
 
 summary

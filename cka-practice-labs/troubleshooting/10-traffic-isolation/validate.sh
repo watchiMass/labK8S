@@ -18,7 +18,7 @@ info "Validating the connectivity matrix (client and admin allowed, blocked deni
 svc_ip=$(kubectl -n "$APP" get service api \
   -o jsonpath='{.spec.clusterIP}' 2>/dev/null || true)
 if [[ -z "$svc_ip" ]]; then
-  fail "Service api is missing in namespace $APP"
+  fail "Service api exists in namespace $APP" "resource exists / setup.sh has been run" "not found"
 fi
 
 # --- client ---------------------------------------------------------------
@@ -40,11 +40,15 @@ body=$(timeout 20 kubectl -n "$ADMIN" exec admin -- \
 check_contains "admin receives 'api' from $HOST over HTTP" "$body" "api"
 
 # --- blocked --------------------------------------------------------------
-if timeout 20 kubectl -n "$BLOCKED" exec blocked -- \
-    wget -q -O - -T 5 "http://$HOST/" >/dev/null 2>&1; then
-  fail "blocked Pod can reach api (it must stay isolated)"
+if [[ -n "$svc_ip" ]] && pod_ready "$BLOCKED" blocked; then
+  if timeout 20 kubectl -n "$BLOCKED" exec blocked -- \
+      wget -q -O - -T 5 "http://$HOST/" >/dev/null 2>&1; then
+    fail "blocked Pod is denied access to api" "connection blocked" "connection succeeded"
+  else
+    pass "blocked Pod is denied access to api"
+  fi
 else
-  pass "blocked Pod is denied access to api"
+  fail "blocked Pod is denied access to api" "Service api and a Ready blocked Pod exist so the denial is meaningful" "prerequisite missing"
 fi
 
 # --- default-deny policy still in place -----------------------------------

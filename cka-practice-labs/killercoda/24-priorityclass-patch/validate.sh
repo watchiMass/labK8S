@@ -1,45 +1,50 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -o pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../../lib/common.sh"
+
+need_kubectl
 
 NS=exercise-24
 
-kubectl get priorityclass cka24-high-priority -o json | python3 -c '
-import json, sys
-p = json.load(sys.stdin)
-assert p["value"] == 999999999, p["value"]
-assert p.get("description") == "Critical workload", p.get("description")
-'
-kubectl get priorityclass cka24-low-priority -o json | python3 -c '
-import json, sys
-p = json.load(sys.stdin)
-assert p["value"] == 10, p["value"]
-'
+value=$(kubectl get priorityclass cka24-high-priority -o jsonpath='{.value}' 2>/dev/null || true)
+check_eq "PriorityClass cka24-high-priority has value 999999999" "$value" "999999999"
 
-kubectl get deployment critical-app -n "$NS" -o json | python3 -c '
-import json, sys
-d = json.load(sys.stdin)
-assert d["spec"]["template"]["spec"].get("priorityClassName") == "cka24-high-priority", d["spec"]["template"]["spec"].get("priorityClassName")
-'
-kubectl get deployment background-app -n "$NS" -o json | python3 -c '
-import json, sys
-d = json.load(sys.stdin)
-assert d["spec"]["template"]["spec"].get("priorityClassName") == "cka24-low-priority", d["spec"]["template"]["spec"].get("priorityClassName")
-'
+value=$(kubectl get priorityclass cka24-high-priority -o jsonpath='{.description}' 2>/dev/null || true)
+check_eq "PriorityClass cka24-high-priority has description 'Critical workload'" "$value" "Critical workload"
 
-kubectl get pod -n "$NS" -l app=critical-app -o json | python3 -c '
-import json, sys
-pods = json.load(sys.stdin)["items"]
-assert pods, "no critical-app Pod"
-assert pods[0]["status"]["phase"] == "Running", pods[0]["status"]
-assert pods[0]["spec"].get("priorityClassName") == "cka24-high-priority", pods[0]["spec"].get("priorityClassName")
-assert pods[0]["spec"].get("priority") == 999999999, pods[0]["spec"].get("priority")
-'
-kubectl get pod -n "$NS" -l app=background-app -o json | python3 -c '
-import json, sys
-pods = json.load(sys.stdin)["items"]
-assert pods, "no background-app Pod"
-assert pods[0]["status"]["phase"] == "Running", pods[0]["status"]
-assert pods[0]["spec"].get("priorityClassName") == "cka24-low-priority", pods[0]["spec"].get("priorityClassName")
-assert pods[0]["spec"].get("priority") == 10, pods[0]["spec"].get("priority")
-'
-echo "PriorityClasses, patch, and priority pods are compliant."
+value=$(kubectl get priorityclass cka24-low-priority -o jsonpath='{.value}' 2>/dev/null || true)
+check_eq "PriorityClass cka24-low-priority has value 10" "$value" "10"
+
+value=$(kubectl -n "$NS" get deployment critical-app -o jsonpath='{.spec.template.spec.priorityClassName}' 2>/dev/null || true)
+check_eq "Deployment critical-app uses cka24-high-priority" "$value" "cka24-high-priority"
+
+value=$(kubectl -n "$NS" get deployment background-app -o jsonpath='{.spec.template.spec.priorityClassName}' 2>/dev/null || true)
+check_eq "Deployment background-app uses cka24-low-priority" "$value" "cka24-low-priority"
+
+count=$(kubectl -n "$NS" get pods -l app=critical-app --no-headers 2>/dev/null | wc -l | tr -d ' ')
+check "A critical-app Pod exists" test "${count:-0}" -gt 0
+
+value=$(kubectl -n "$NS" get pod -l app=critical-app -o jsonpath='{.items[0].status.phase}' 2>/dev/null || true)
+check_eq "critical-app Pod is Running" "$value" "Running"
+
+value=$(kubectl -n "$NS" get pod -l app=critical-app -o jsonpath='{.items[0].spec.priorityClassName}' 2>/dev/null || true)
+check_eq "critical-app Pod uses cka24-high-priority" "$value" "cka24-high-priority"
+
+value=$(kubectl -n "$NS" get pod -l app=critical-app -o jsonpath='{.items[0].spec.priority}' 2>/dev/null || true)
+check_eq "critical-app Pod has priority 999999999" "$value" "999999999"
+
+count=$(kubectl -n "$NS" get pods -l app=background-app --no-headers 2>/dev/null | wc -l | tr -d ' ')
+check "A background-app Pod exists" test "${count:-0}" -gt 0
+
+value=$(kubectl -n "$NS" get pod -l app=background-app -o jsonpath='{.items[0].status.phase}' 2>/dev/null || true)
+check_eq "background-app Pod is Running" "$value" "Running"
+
+value=$(kubectl -n "$NS" get pod -l app=background-app -o jsonpath='{.items[0].spec.priorityClassName}' 2>/dev/null || true)
+check_eq "background-app Pod uses cka24-low-priority" "$value" "cka24-low-priority"
+
+value=$(kubectl -n "$NS" get pod -l app=background-app -o jsonpath='{.items[0].spec.priority}' 2>/dev/null || true)
+check_eq "background-app Pod has priority 10" "$value" "10"
+
+summary

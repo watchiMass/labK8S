@@ -1,34 +1,42 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -o pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../../lib/common.sh"
+
+need_kubectl
 
 NS=exercise-16
 
-kubectl get hpa load-app-hpa -n "$NS" -o json | python3 -c '
-import json, sys
-h = json.load(sys.stdin)
-s = h["spec"]
-assert s["scaleTargetRef"]["name"] == "load-app", s["scaleTargetRef"]
-assert s["minReplicas"] == 1 and s["maxReplicas"] == 5, s
-metric = s["metrics"][0]["resource"]
-assert metric["target"]["type"] == "Utilization", metric["target"]
-assert metric["target"]["averageUtilization"] == 50, metric["target"]
-'
+value=$(kubectl get hpa load-app-hpa -n "$NS" -o jsonpath='{.spec.scaleTargetRef.name}' 2>/dev/null || true)
+check_eq "HPA load-app-hpa targets Deployment load-app" "$value" "load-app"
 
-kubectl get deployment load-app -n "$NS" -o json | python3 -c '
-import json, sys
-d = json.load(sys.stdin)
-assert d["spec"]["replicas"] >= 1, d["spec"]["replicas"]
-r = d["spec"]["template"]["spec"]["containers"][0]["resources"]
-assert r["requests"]["cpu"] == "50m", r
-assert r["limits"]["cpu"] == "100m", r
-'
+value=$(kubectl get hpa load-app-hpa -n "$NS" -o jsonpath='{.spec.minReplicas}' 2>/dev/null || true)
+check_eq "HPA load-app-hpa has minReplicas 1" "$value" "1"
 
-kubectl get svc load-svc -n "$NS" -o json | python3 -c '
-import json, sys
-s = json.load(sys.stdin)
-assert any(p["port"] == 80 for p in s["spec"]["ports"]), s["spec"]["ports"]
-'
+value=$(kubectl get hpa load-app-hpa -n "$NS" -o jsonpath='{.spec.maxReplicas}' 2>/dev/null || true)
+check_eq "HPA load-app-hpa has maxReplicas 5" "$value" "5"
 
-kubectl get pods -n "$NS" --no-headers | grep -q .
-echo "HPA load-app-hpa compliant (type Utilization, 50%, min 1 / max 5)."
-echo "Scale-up/scale-down under load still needs manual observation (see Verify)."
+value=$(kubectl get hpa load-app-hpa -n "$NS" -o jsonpath='{.spec.metrics[0].resource.target.type}' 2>/dev/null || true)
+check_eq "HPA load-app-hpa uses target type Utilization" "$value" "Utilization"
+
+value=$(kubectl get hpa load-app-hpa -n "$NS" -o jsonpath='{.spec.metrics[0].resource.target.averageUtilization}' 2>/dev/null || true)
+check_eq "HPA load-app-hpa targets 50% average utilization" "$value" "50"
+
+value=$(kubectl get deployment load-app -n "$NS" -o jsonpath='{.spec.replicas}' 2>/dev/null || true)
+check "Deployment load-app has at least 1 replica" test "${value:-0}" -ge 1
+
+value=$(kubectl get deployment load-app -n "$NS" -o jsonpath='{.spec.template.spec.containers[0].resources.requests.cpu}' 2>/dev/null || true)
+check_eq "Deployment load-app requests 50m of CPU" "$value" "50m"
+
+value=$(kubectl get deployment load-app -n "$NS" -o jsonpath='{.spec.template.spec.containers[0].resources.limits.cpu}' 2>/dev/null || true)
+check_eq "Deployment load-app limits CPU to 100m" "$value" "100m"
+
+ports=$(kubectl get service load-svc -n "$NS" -o jsonpath='{range .spec.ports[*]}{.port}{"\n"}{end}' 2>/dev/null || true)
+matched=$(grep -Fx -m1 '80' <<<"$ports" || true)
+check_eq "Service load-svc exposes port 80" "$matched" "80"
+
+pods=$(kubectl get pods -n "$NS" --no-headers 2>/dev/null || true)
+check "exercise-16 has pods" test -n "$pods"
+
+summary

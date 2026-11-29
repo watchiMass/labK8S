@@ -24,21 +24,38 @@ check_eq "node-inventory can get Nodes cluster-wide" "$can_get" "yes"
 can_watch=$(kubectl auth can-i watch nodes --as="$SA_USER" 2>/dev/null || true)
 check_eq "node-inventory can watch Nodes cluster-wide" "$can_watch" "yes"
 
-can_secrets=$(kubectl auth can-i get secrets --as="$SA_USER" -n "$NS" 2>/dev/null || true)
-check_eq "node-inventory cannot get Secrets in $NS" "$can_secrets" "no"
+grants_ok=0
+if [[ "$can_list" == "yes" && "$can_get" == "yes" && "$can_watch" == "yes" ]]; then
+  grants_ok=1
+fi
 
-can_pods=$(kubectl auth can-i list pods --as="$SA_USER" -n "$NS" 2>/dev/null || true)
-check_eq "node-inventory cannot list Pods in $NS" "$can_pods" "no"
+if [[ "$grants_ok" -eq 1 ]]; then
+  can_secrets=$(kubectl auth can-i get secrets --as="$SA_USER" -n "$NS" 2>/dev/null || true)
+  check_eq "node-inventory cannot get Secrets in $NS" "$can_secrets" "no"
+else
+  fail "node-inventory cannot get Secrets in $NS" "node-inventory has the intended node access (ClusterRole and ClusterRoleBinding exist) so the denial is meaningful" "prerequisite missing"
+fi
 
-can_delete=$(kubectl auth can-i delete nodes --as="$SA_USER" 2>/dev/null || true)
-check_eq "node-inventory cannot delete Nodes" "$can_delete" "no"
+if [[ "$grants_ok" -eq 1 ]]; then
+  can_pods=$(kubectl auth can-i list pods --as="$SA_USER" -n "$NS" 2>/dev/null || true)
+  check_eq "node-inventory cannot list Pods in $NS" "$can_pods" "no"
+else
+  fail "node-inventory cannot list Pods in $NS" "node-inventory has the intended node access (ClusterRole and ClusterRoleBinding exist) so the denial is meaningful" "prerequisite missing"
+fi
+
+if [[ "$grants_ok" -eq 1 ]]; then
+  can_delete=$(kubectl auth can-i delete nodes --as="$SA_USER" 2>/dev/null || true)
+  check_eq "node-inventory cannot delete Nodes" "$can_delete" "no"
+else
+  fail "node-inventory cannot delete Nodes" "node-inventory has the intended node access (ClusterRole and ClusterRoleBinding exist) so the denial is meaningful" "prerequisite missing"
+fi
 
 info "Checking the ClusterRole and ClusterRoleBinding objects..."
 
 if kubectl get clusterrole "$CLUSTER_ROLE" >/dev/null 2>&1; then
   pass "ClusterRole $CLUSTER_ROLE exists"
 else
-  fail "ClusterRole $CLUSTER_ROLE is missing"
+  fail "ClusterRole $CLUSTER_ROLE exists" "resource exists / setup.sh has been run" "not found"
 fi
 
 cr_resources=$(kubectl get clusterrole "$CLUSTER_ROLE" \
@@ -51,16 +68,20 @@ check_contains "ClusterRole $CLUSTER_ROLE grants get" "$cr_verbs" "get"
 check_contains "ClusterRole $CLUSTER_ROLE grants list" "$cr_verbs" "list"
 check_contains "ClusterRole $CLUSTER_ROLE grants watch" "$cr_verbs" "watch"
 
-if [[ "$cr_resources" == *"secrets"* || "$cr_resources" == *"pods"* ]]; then
-  fail "ClusterRole $CLUSTER_ROLE must not grant access to Secrets or Pods"
+if kubectl get clusterrole "$CLUSTER_ROLE" >/dev/null 2>&1; then
+  if [[ "$cr_resources" == *"secrets"* || "$cr_resources" == *"pods"* ]]; then
+    fail "ClusterRole $CLUSTER_ROLE does not grant access to Secrets or Pods" "no 'secrets' or 'pods' resources" "resources include 'secrets' or 'pods'"
+  else
+    pass "ClusterRole $CLUSTER_ROLE does not grant access to Secrets or Pods"
+  fi
 else
-  pass "ClusterRole $CLUSTER_ROLE does not grant access to Secrets or Pods"
+  fail "ClusterRole $CLUSTER_ROLE does not grant access to Secrets or Pods" "ClusterRole $CLUSTER_ROLE exists so its rules can be checked" "not found"
 fi
 
 if kubectl get clusterrolebinding "$CLUSTER_ROLE_BINDING" >/dev/null 2>&1; then
   pass "ClusterRoleBinding $CLUSTER_ROLE_BINDING exists"
 else
-  fail "ClusterRoleBinding $CLUSTER_ROLE_BINDING is missing"
+  fail "ClusterRoleBinding $CLUSTER_ROLE_BINDING exists" "resource exists / setup.sh has been run" "not found"
 fi
 
 role_ref_kind=$(kubectl get clusterrolebinding "$CLUSTER_ROLE_BINDING" \
@@ -88,7 +109,7 @@ if [[ -n "$TOKEN" ]]; then
   if [[ "${node_count:-0}" -ge 1 ]]; then
     pass "A real token for $SA can list Nodes ($node_count found)"
   else
-    fail "A real token for $SA cannot list Nodes"
+    fail "A real token for $SA can list Nodes" "at least 1 Node listed" "0 Nodes listed"
   fi
 else
   warn "Could not create a ServiceAccount token; skipping the live token check."

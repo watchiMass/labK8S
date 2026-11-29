@@ -21,7 +21,7 @@ check_eq "NetworkPolicy api-allow exists in $APP" "$policy_name" "api-allow"
 svc_ip=$(kubectl -n "$APP" get service api \
   -o jsonpath='{.spec.clusterIP}' 2>/dev/null || true)
 if [[ -z "$svc_ip" ]]; then
-  fail "Service api is missing in namespace $APP"
+  fail "Service api exists in namespace $APP" "resource exists / setup.sh has been run" "not found"
 fi
 
 # --- frontend (allowed) ----------------------------------------------------
@@ -35,17 +35,26 @@ body=$(timeout 20 kubectl -n "$MON" exec monitor -- \
 check_contains "Pod monitor (labelled namespace) receives 'api' from $HOST" "$body" "api"
 
 # --- other (denied) --------------------------------------------------------
-if timeout 20 kubectl -n "$APP" exec other -- \
+api_endpoints=$(endpoint_count "$APP" api)
+other_ready=$(kubectl -n "$APP" get pod other \
+  -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+if [[ -z "$policy_name" || "${api_endpoints:-0}" -lt 1 || "$other_ready" != "True" ]]; then
+  fail "Pod other is denied access to api" "NetworkPolicy api-allow exists, Pod other Ready and Service api has ready endpoints" "policy='${policy_name:-not found}', ready='${other_ready:-not found}', api endpoints='${api_endpoints:-0}'"
+elif timeout 20 kubectl -n "$APP" exec other -- \
     wget -q -O /dev/null -T 5 "http://$HOST/" >/dev/null 2>&1; then
-  fail "Pod other can reach api (it must stay denied)"
+  fail "Pod other is denied access to api" "connection blocked" "connection succeeded"
 else
   pass "Pod other is denied access to api"
 fi
 
 # --- intruder (denied) -----------------------------------------------------
-if timeout 20 kubectl -n "$MON" exec intruder -- \
+intruder_ready=$(kubectl -n "$MON" get pod intruder \
+  -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+if [[ -z "$policy_name" || "${api_endpoints:-0}" -lt 1 || "$intruder_ready" != "True" ]]; then
+  fail "Pod intruder is denied access to api" "NetworkPolicy api-allow exists, Pod intruder Ready and Service api has ready endpoints" "policy='${policy_name:-not found}', ready='${intruder_ready:-not found}', api endpoints='${api_endpoints:-0}'"
+elif timeout 20 kubectl -n "$MON" exec intruder -- \
     wget -q -O /dev/null -T 5 "http://$HOST/" >/dev/null 2>&1; then
-  fail "Pod intruder can reach api (it must stay denied)"
+  fail "Pod intruder is denied access to api" "connection blocked" "connection succeeded"
 else
   pass "Pod intruder is denied access to api"
 fi

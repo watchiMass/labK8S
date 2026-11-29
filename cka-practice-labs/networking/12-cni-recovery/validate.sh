@@ -36,7 +36,7 @@ fi
 if (( op_ready >= 1 )); then
   pass "cilium-operator is Ready"
 else
-  fail "cilium-operator is not Ready"
+  fail "cilium-operator is Ready" "at least 1 ready replica" "${op_ready:-0} ready replica(s)"
 fi
 
 # --- probe Deployment ------------------------------------------------------
@@ -49,7 +49,7 @@ pod_rows=$(kubectl -n "$NS" get pods -l app=probe \
 mapfile -t rows < <(printf '%s\n' "$pod_rows" | sed '/^$/d')
 
 if [[ ${#rows[@]} -lt 2 ]]; then
-  fail "Expected 2 probe Pods, found ${#rows[@]}"
+  fail "Two probe Pods exist" "2 probe Pods" "${#rows[@]} probe Pod(s)"
 else
   read -r pod1 node1 ip1 <<< "${rows[0]}"
   read -r pod2 node2 ip2 <<< "${rows[1]}"
@@ -57,7 +57,7 @@ else
   # --- DNS from a probe Pod ------------------------------------------------
   kube_ip=$(kubectl get service kubernetes -o jsonpath='{.spec.clusterIP}' 2>/dev/null || true)
   if [[ -z "$kube_ip" ]]; then
-    fail "Could not read the ClusterIP of Service kubernetes"
+    fail "ClusterIP of Service kubernetes is available" "ClusterIP found" "not found"
   else
     dns_out=$(timeout 20 kubectl -n "$NS" exec "$pod1" -- \
       nslookup kubernetes.default.svc.cluster.local 2>&1 || true)
@@ -74,7 +74,7 @@ else
       pass "probe Pods run on different nodes ($node1 / $node2)"
     fi
   else
-    fail "probe Pods are not spread across different nodes (nodes: '$node1', '$node2')"
+    fail "probe Pods are spread across different nodes" "two distinct nodes with Pod IPs" "nodes '$node1' and '$node2'"
   fi
 fi
 

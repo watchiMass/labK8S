@@ -24,6 +24,7 @@
     labHelperBody: document.getElementById("lab-helper-body"),
     flagTask: document.getElementById("flag-task"),
     copyTask: document.getElementById("copy-task"),
+    copyFromDesktop: document.getElementById("copy-from-desktop"),
     satisfied: document.getElementById("satisfied"),
     splitter: document.getElementById("splitter"),
     novncFallback: document.getElementById("novnc-fallback"),
@@ -120,6 +121,51 @@
     clipboard.value = text;
     clipboard.dispatchEvent(new frame.frameWindow.Event("change", { bubbles: true }));
     toast("Copied to the remote clipboard — press Ctrl+Shift+V in the terminal.");
+  }
+
+  function copyTextToHost(text) {
+    if (!text) {
+      toast("The remote clipboard is empty.");
+      return;
+    }
+    const done = () => toast("Copied from the remote desktop to this browser.");
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+      return;
+    }
+    fallbackCopy(text, done);
+  }
+
+  function fallbackCopy(text, done) {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    try {
+      document.execCommand("copy");
+      done();
+    } catch {
+      toast("Could not write to the browser clipboard.");
+    }
+    area.remove();
+  }
+
+  function receiveFromDesktop() {
+    const frame = getConnectedNoVncFrame();
+    if (!frame) {
+      toast("The remote desktop is not connected yet.");
+      return;
+    }
+    const clipboard = frame.frameDocument.getElementById("noVNC_clipboard_text");
+    const text = clipboard ? clipboard.value : "";
+    if (!text) {
+      toast("The remote clipboard is empty. Copy something in the desktop first.");
+      return;
+    }
+    copyTextToHost(text);
   }
 
   async function openUrl(url) {
@@ -489,6 +535,29 @@
     });
 
     els.copyTask.addEventListener("click", copyTaskToDesktop);
+    els.copyFromDesktop.addEventListener("click", receiveFromDesktop);
+
+    // Ctrl+C inside the task pane also pushes the selection to the remote
+    // clipboard, so it can be pasted in the desktop with Ctrl+Shift+V.
+    document.addEventListener("copy", () => {
+      const selection = window.getSelection();
+      if (!selection || selection.isCollapsed) {
+        return;
+      }
+      const text = selection.toString();
+      if (!text.trim()) {
+        return;
+      }
+      const anchor = selection.anchorNode;
+      const element = anchor
+        ? anchor.nodeType === Node.ELEMENT_NODE
+          ? anchor
+          : anchor.parentElement
+        : null;
+      if (element && els.questionContent.contains(element)) {
+        sendToDesktop(text);
+      }
+    });
 
     els.novncFallback.addEventListener("click", () => {
       const url =

@@ -16,7 +16,7 @@ info "Validating PV $PV, PVC data, Deployment writer and the data file..."
 if [[ -n "$NODE" ]]; then
   pass "Target node recorded in node.txt: $NODE"
 else
-  fail "node.txt is missing or empty; run setup.sh first"
+  fail "node.txt present and non-empty" "resource exists / setup.sh has been run" "not found or empty"
 fi
 
 pvc_phase=$(kubectl -n "$NS" get pvc data -o jsonpath='{.status.phase}' 2>/dev/null || true)
@@ -38,7 +38,7 @@ info "Waiting for Deployment writer to become ready (up to 120 s)..."
 if wait_deployment "$NS" writer 120; then
   pass "Deployment writer rollout completed"
 else
-  fail "Deployment writer is not ready (expected 1 ready replica)"
+  fail "Deployment writer becomes Ready" "readyReplicas=1" "not ready within 120 s"
 fi
 
 ready=$(kubectl -n "$NS" get deployment writer -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)

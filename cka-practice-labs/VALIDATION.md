@@ -198,6 +198,34 @@ Checks performed:
   provisioner, the Gateway API CRDs, the Argo CD CRDs and the cert-manager CRDs
   may remain installed after `reset.sh`.
 
+## Validator output and clipboard (2026-11-29)
+
+All 87 validators (`troubleshooting/`, `architecture/`, `networking/`,
+`mini-exams/`, `killercoda/`) now use the shared checklist in
+`lib/common.sh`:
+
+- one green `✔ PASSED` or red `✘ FAILED` line per requirement;
+- failures print the expected and the actual value;
+- the final line is `X/Y checks passed`; exit code `0` only when all pass;
+- colors are disabled when stdout is not a TTY or `NO_COLOR` is set;
+- `check "label" command...` evaluates a predicate; `check_eq` and
+  `check_contains` are the value and substring variants;
+- negative/denial checks are gated on their prerequisite object/Pod so a
+  missing resource cannot make them pass vacuously.
+
+Verified: `bash -n` on all 87 validators; all-pass case (9/9), failing case
+(0/9), TTY colors, `NO_COLOR`, and the VM run for ME02, T03 and exercise 11.
+
+The ExamUI and remote desktop now support bidirectional clipboard:
+
+- question text and code blocks are selectable; `Ctrl+C` in the task pane also
+  pushes the selection to the remote clipboard;
+- per-code-block "Copy to desktop" and the "Copy task" button;
+- "Copy from desktop" reads the noVNC clipboard and copies it to the host;
+- `exam-clipboard.service` (autocutsel) keeps the X11 PRIMARY and CLIPBOARD
+  selections synchronized so `Ctrl+Shift+V` works in applications.
+  Verified by setting either selection on `DISPLAY=:1` and reading the other.
+
 ## Final checks
 
 - `bash -n` on every script: OK.

@@ -1,19 +1,42 @@
 #!/usr/bin/env bash
-set -euo pipefail
+# Validates the "TLS Configuration" exercise.
+set -o pipefail
 
-k() { kubectl "$@"; }
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../../lib/common.sh"
 
-echo "Verifying the exercise criteria"
+need_kubectl
 
-kubectl rollout status deployment/nginx-static -n nginx-static --timeout=120s
-SERVICE_IP="$(kubectl get service nginx-service -n nginx-static -o jsonpath='{.spec.clusterIP}')"
-awk -v ip="$SERVICE_IP" '$1 == ip && $2 == "ckaquestion.k8s.local" { found = 1 } END { exit !found }' /etc/hosts
-CONFIG="$(kubectl get configmap nginx-config -n nginx-static -o jsonpath='{.data.nginx\.conf}')"
-PROTOCOLS="$(grep -Eo 'ssl_protocols[^;]*;' <<< "$CONFIG" | sed -E 's/ssl_protocols[[:space:]]*//; s/;//')"
-grep -qE '(^|[[:space:]])TLSv1\.3([[:space:]]|$)' <<< "$PROTOCOLS"
-if grep -qE '(^|[[:space:]])(TLSv1\.2|TLSv1\.1|TLSv1\.0|SSLv3)([[:space:]]|$)' <<< "$PROTOCOLS"; then
-  echo "A TLS protocol other than TLSv1.3 is still enabled" >&2
-  exit 1
-fi
-if curl -sk --tls-max 1.2 --connect-timeout 5 https://ckaquestion.k8s.local >/dev/null; then echo "TLS 1.2 should not be accepted" >&2; exit 1; fi
-curl -sk --tlsv1.3 --connect-timeout 5 https://ckaquestion.k8s.local >/dev/null
+NS=nginx-static
+
+check "Deployment nginx-static rolls out successfully" \
+  kubectl -n "$NS" rollout status deployment/nginx-static --timeout=120s
+
+service_ip=$(kubectl -n "$NS" get service nginx-service \
+  -o jsonpath='{.spec.clusterIP}' 2>/dev/null || true)
+hosts_match=$(awk -v ip="${service_ip:-__missing__}" \
+  '$1 == ip && $2 == "ckaquestion.k8s.local" { found = 1 } END { print (found ? "yes" : "no") }' \
+  /etc/hosts 2>/dev/null || true)
+check_eq "/etc/hosts maps ckaquestion.k8s.local to the nginx-service ClusterIP" \
+  "$hosts_match" "yes"
+
+config=$(kubectl -n "$NS" get configmap nginx-config \
+  -o jsonpath='{.data.nginx\.conf}' 2>/dev/null || true)
+protocols=$(grep -Eo 'ssl_protocols[^;]*;' <<< "$config" \
+  | sed -E 's/ssl_protocols[[:space:]]*//; s/;//' || true)
+
+check "NGINX ssl_protocols enables TLSv1.3" \
+  bash -c 'grep -qE "(^|[[:space:]])TLSv1\.3([[:space:]]|$)" <<< "$1"' _ "$protocols"
+
+check "NGINX ssl_protocols disables TLS 1.2 and older protocols" \
+  bash -c '[[ -n "$1" ]] && ! grep -qE "(^|[[:space:]])(TLSv1\.2|TLSv1\.1|TLSv1\.0|SSLv3)([[:space:]]|$)" <<< "$1"' \
+  _ "$protocols"
+
+check "TLS 1.2 and older are rejected by https://ckaquestion.k8s.local" \
+  bash -c 'curl -sk --tlsv1.3 --connect-timeout 5 https://ckaquestion.k8s.local >/dev/null 2>&1 \
+    && ! curl -sk --tls-max 1.2 --connect-timeout 5 https://ckaquestion.k8s.local >/dev/null 2>&1'
+
+check "TLS 1.3 is accepted by https://ckaquestion.k8s.local" \
+  bash -c 'curl -sk --tlsv1.3 --connect-timeout 5 https://ckaquestion.k8s.local >/dev/null 2>&1'
+
+summary

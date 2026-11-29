@@ -26,7 +26,7 @@ if [[ "$desired" =~ ^[0-9]+$ && "$ready" =~ ^[0-9]+$ ]] \
     && (( desired > 0 && ready == desired )); then
   pass "kube-proxy Pods are Ready on all nodes ($ready/$desired)"
 else
-  fail "kube-proxy is not Ready on all nodes (ready='${ready:-0}', desired='${desired:-0}')"
+  fail "kube-proxy is Ready on all nodes" "all scheduled kube-proxy Pods Ready" "ready='${ready:-0}', desired='${desired:-0}'"
 fi
 
 # --- mode.txt ---------------------------------------------------------------

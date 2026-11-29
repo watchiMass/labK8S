@@ -24,7 +24,7 @@ award_eq() {
     pass "$desc"
     SCORE=$((SCORE + pts))
   else
-    fail "$desc (got '$got', want '$want')"
+    fail "$desc" "$want" "${got:-<empty>}"
   fi
 }
 
@@ -34,7 +34,7 @@ award_contains() {
     pass "$desc"
     SCORE=$((SCORE + pts))
   else
-    fail "$desc (missing '$needle')"
+    fail "$desc" "contains '$needle'" "${haystack:-<empty>}"
   fi
 }
 
@@ -67,8 +67,8 @@ if [[ -n "$node_port" && -n "$node_ip" ]]; then
     "http://$node_ip:$node_port/b" 2>/dev/null | tr -d '\r\n' || true)
   award_contains 4 "client gets app-b through the Ingress" "$body_b" "app-b"
 else
-  fail "nodeport.txt or nodeip.txt is missing; run setup.sh first"
-  fail "nodeport.txt or nodeip.txt is missing; run setup.sh first"
+  fail "NodePort and node IP are available for the app-a Ingress check" "nodeport.txt and nodeip.txt exist / setup.sh has been run" "not found"
+  fail "NodePort and node IP are available for the app-b Ingress check" "nodeport.txt and nodeip.txt exist / setup.sh has been run" "not found"
 fi
 
 # ---------------------------------------------------------------------------
@@ -84,9 +84,14 @@ body=$(timeout 20 kubectl -n "$NS_NET" exec allowed -- \
   | tr -d '\r\n' || true)
 award_contains 10 "allowed Pod receives 'api'" "$body" "api"
 
-if timeout 20 kubectl -n "$NS_NET" exec denied -- \
+denied_ready=$(kubectl -n "$NS_NET" get pod denied \
+  -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+api_endpoints=$(endpoint_count "$NS_NET" api)
+if [[ -z "$np" || "$denied_ready" != "True" || "${api_endpoints:-0}" -lt 1 ]]; then
+  fail "denied Pod is blocked from api" "NetworkPolicy api-allow exists, Pod denied Ready and Service api has ready endpoints" "policy='${np:-not found}', ready='${denied_ready:-not found}', api endpoints='${api_endpoints:-0}'"
+elif timeout 20 kubectl -n "$NS_NET" exec denied -- \
     wget -q -O /dev/null -T 4 "http://api.$NS_NET.svc.cluster.local/" >/dev/null 2>&1; then
-  fail "denied Pod can reach api (it must stay denied)"
+  fail "denied Pod is blocked from api" "connection blocked" "connection succeeded"
 else
   pass "denied Pod is blocked from api"
   SCORE=$((SCORE + 10))
@@ -123,7 +128,7 @@ if [[ "$rules_ok" -eq 1 ]]; then
   pass "HTTPRoute has the /canary and weighted / rules"
   SCORE=$((SCORE + 5))
 else
-  fail "HTTPRoute rules/weights are incomplete (dump: '$rule_dump')"
+  fail "HTTPRoute has the /canary and weighted / rules" "rules include canary:80:100, stable:80:90 and canary:80:10" "${rule_dump:-<empty>}"
 fi
 
 # ---------------------------------------------------------------------------
@@ -148,7 +153,7 @@ if [[ "$spec" == "2" && "$ready" == "2" ]]; then
   pass "Deployment storefront is 2/2 Ready"
   SCORE=$((SCORE + 5))
 else
-  fail "Deployment storefront is not 2/2 Ready (spec '$spec', ready '$ready')"
+  fail "Deployment storefront is 2/2 Ready" "2/2 Ready" "spec '${spec:-0}', ready '${ready:-0}'"
 fi
 
 # ---------------------------------------------------------------------------
@@ -167,15 +172,17 @@ award_eq 5 "RoleBinding metrics-binding binds ServiceAccount metrics-reader" "$s
 can_cm=$(kubectl auth can-i get configmaps --as="$SA_USER" -n "$NS_RBAC" 2>/dev/null || true)
 award_eq 5 "metrics-reader can get ConfigMaps in $NS_RBAC" "$can_cm" "yes"
 
-can_secret=$(kubectl auth can-i get secrets --as="$SA_USER" -n "$NS_RBAC" 2>/dev/null || true)
-award_eq 5 "metrics-reader cannot get Secrets in $NS_RBAC" "$can_secret" "no"
+sa_user_exists=$(kubectl -n "$NS_RBAC" get serviceaccount metrics-reader -o name 2>/dev/null || true)
+if [[ -n "$sa_user_exists" ]]; then
+  can_secret=$(kubectl auth can-i get secrets --as="$SA_USER" -n "$NS_RBAC" 2>/dev/null || true)
+  award_eq 5 "metrics-reader cannot get Secrets in $NS_RBAC" "$can_secret" "no"
+else
+  fail "metrics-reader cannot get Secrets in $NS_RBAC" "ServiceAccount metrics-reader exists and cannot get Secrets" "ServiceAccount not found"
+fi
 
 # ---------------------------------------------------------------------------
 # Score
 # ---------------------------------------------------------------------------
 echo
 echo "Score: $SCORE/100"
-if [[ "$SCORE" -eq 100 ]]; then
-  exit 0
-fi
-exit 1
+summary

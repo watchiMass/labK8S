@@ -28,19 +28,19 @@ check_eq "Widget sample exists with spec.message=hello" "$cr_message" "hello"
 if kubectl -n "$NS" get serviceaccount widget-operator >/dev/null 2>&1; then
   pass "ServiceAccount widget-operator exists"
 else
-  fail "ServiceAccount widget-operator is missing"
+  fail "ServiceAccount widget-operator exists" "resource exists / setup.sh has been run" "not found"
 fi
 
 if kubectl -n "$NS" get role widget-operator >/dev/null 2>&1; then
   pass "Role widget-operator exists"
 else
-  fail "Role widget-operator is missing"
+  fail "Role widget-operator exists" "resource exists / setup.sh has been run" "not found"
 fi
 
 if kubectl -n "$NS" get rolebinding widget-operator >/dev/null 2>&1; then
   pass "RoleBinding widget-operator exists"
 else
-  fail "RoleBinding widget-operator is missing"
+  fail "RoleBinding widget-operator exists" "resource exists / setup.sh has been run" "not found"
 fi
 
 if kubectl -n "$NS" get deployment widget-operator >/dev/null 2>&1; then

@@ -16,7 +16,7 @@ info "Validating the egress allow-list of Pod client..."
 svc_ip=$(kubectl -n "$TARGET_NS" get service api \
   -o jsonpath='{.spec.clusterIP}' 2>/dev/null || true)
 if [[ -z "$svc_ip" ]]; then
-  fail "Service api is missing in namespace $TARGET_NS"
+  fail "Service api exists in namespace $TARGET_NS" "resource exists / setup.sh has been run" "not found"
 fi
 
 # --- DNS resolution --------------------------------------------------------
@@ -43,11 +43,18 @@ http_probe() {
 allowed_out=$(http_probe 1.1.1.1)
 check_contains "Pod client reaches 1.1.1.1 on TCP/80 (HTTP response)" "$allowed_out" "HTTP/"
 
-blocked_out=$(http_probe 1.0.0.1)
-if [[ "$blocked_out" == *"HTTP/"* ]]; then
-  fail "Pod client can reach 1.0.0.1:80 (it must stay denied)"
+client_ready=$(kubectl -n "$CLIENT_NS" get pod client \
+  -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+egress_policy=$(kubectl -n "$CLIENT_NS" get networkpolicy default-deny-egress -o name 2>/dev/null || true)
+if [[ -z "$egress_policy" || "$client_ready" != "True" ]]; then
+  fail "Pod client is denied access to 1.0.0.1:80" "NetworkPolicy default-deny-egress exists and Pod client Ready" "policy='${egress_policy:-not found}', ready='${client_ready:-not found}'"
 else
-  pass "Pod client is denied access to 1.0.0.1:80"
+  blocked_out=$(http_probe 1.0.0.1)
+  if [[ "$blocked_out" == *"HTTP/"* ]]; then
+    fail "Pod client is denied access to 1.0.0.1:80" "connection blocked" "connection succeeded"
+  else
+    pass "Pod client is denied access to 1.0.0.1:80"
+  fi
 fi
 
 # --- default-deny policy still in place ------------------------------------

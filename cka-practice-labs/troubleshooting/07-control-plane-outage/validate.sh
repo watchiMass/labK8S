@@ -22,7 +22,7 @@ done
 if [[ "$api_ok" -eq 1 ]]; then
   pass "The Kubernetes API answers /readyz"
 else
-  fail "The Kubernetes API is still unreachable after 180 s"
+  fail "The Kubernetes API answers /readyz" "API reachable (/readyz returns ok)" "unreachable after 180 s"
 fi
 
 pod_ready_label() {
@@ -55,7 +55,7 @@ if wait_deployment "$NS" probe 120; then
     -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)
   check_eq "Deployment probe has 1 ready replica" "$ready" "1"
 else
-  fail "Deployment probe is not ready (expected 1/1)"
+  fail "Deployment probe becomes 1/1 Ready" "readyReplicas=1" "not ready within 120 s"
 fi
 
 summary

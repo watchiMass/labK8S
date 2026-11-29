@@ -1,26 +1,41 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -o pipefail
 
-kubectl get configmap app-config -n exercise-03 -o json | python3 -c '
-import json, sys
-d = json.load(sys.stdin)["data"]
-assert d.get("APP_MODE") == "production", d
-assert d.get("LOG_LEVEL") == "debug", d
-'
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../../lib/common.sh"
 
-kubectl get secret db-creds -n exercise-03 -o json | python3 -c '
-import base64, json, sys
-d = json.load(sys.stdin)["data"]
-assert base64.b64decode(d["DB_USER"]).decode() == "admin", d
-assert base64.b64decode(d["DB_PASS"]).decode() == "s3cretP@ss", d
-'
+need_kubectl
 
-[[ "$(kubectl exec app -n exercise-03 -- printenv APP_MODE)" == production ]] || { echo "APP_MODE incorrect" >&2; exit 1; }
-[[ "$(kubectl exec app -n exercise-03 -- printenv LOG_LEVEL)" == debug ]] || { echo "LOG_LEVEL incorrect" >&2; exit 1; }
-[[ "$(kubectl exec app -n exercise-03 -- printenv DB_USER)" == admin ]] || { echo "DB_USER incorrect" >&2; exit 1; }
-[[ "$(kubectl exec app -n exercise-03 -- printenv DB_PASS)" == 's3cretP@ss' ]] || { echo "DB_PASS incorrect" >&2; exit 1; }
+NS=exercise-03
 
-[[ "$(kubectl exec app -n exercise-03 -- cat /etc/config/APP_MODE)" == production ]] || { echo "file APP_MODE incorrect" >&2; exit 1; }
-[[ "$(kubectl exec app -n exercise-03 -- cat /etc/config/LOG_LEVEL)" == debug ]] || { echo "file LOG_LEVEL incorrect" >&2; exit 1; }
+value=$(kubectl get configmap app-config -n "$NS" -o jsonpath='{.data.APP_MODE}' 2>/dev/null || true)
+check_eq "ConfigMap app-config sets APP_MODE=production" "$value" "production"
 
-echo "ConfigMap, Secret, environment variables and mounted files compliant."
+value=$(kubectl get configmap app-config -n "$NS" -o jsonpath='{.data.LOG_LEVEL}' 2>/dev/null || true)
+check_eq "ConfigMap app-config sets LOG_LEVEL=debug" "$value" "debug"
+
+value=$(kubectl get secret db-creds -n "$NS" -o jsonpath='{.data.DB_USER}' 2>/dev/null | base64 -d 2>/dev/null || true)
+check_eq "Secret db-creds sets DB_USER=admin" "$value" "admin"
+
+value=$(kubectl get secret db-creds -n "$NS" -o jsonpath='{.data.DB_PASS}' 2>/dev/null | base64 -d 2>/dev/null || true)
+check_eq "Secret db-creds sets DB_PASS=s3cretP@ss" "$value" "s3cretP@ss"
+
+value=$(kubectl exec app -n "$NS" -- printenv APP_MODE 2>/dev/null || true)
+check_eq "Pod app exposes env APP_MODE=production" "$value" "production"
+
+value=$(kubectl exec app -n "$NS" -- printenv LOG_LEVEL 2>/dev/null || true)
+check_eq "Pod app exposes env LOG_LEVEL=debug" "$value" "debug"
+
+value=$(kubectl exec app -n "$NS" -- printenv DB_USER 2>/dev/null || true)
+check_eq "Pod app exposes env DB_USER=admin" "$value" "admin"
+
+value=$(kubectl exec app -n "$NS" -- printenv DB_PASS 2>/dev/null || true)
+check_eq "Pod app exposes env DB_PASS=s3cretP@ss" "$value" "s3cretP@ss"
+
+value=$(kubectl exec app -n "$NS" -- cat /etc/config/APP_MODE 2>/dev/null || true)
+check_eq "Mounted file /etc/config/APP_MODE contains production" "$value" "production"
+
+value=$(kubectl exec app -n "$NS" -- cat /etc/config/LOG_LEVEL 2>/dev/null || true)
+check_eq "Mounted file /etc/config/LOG_LEVEL contains debug" "$value" "debug"
+
+summary

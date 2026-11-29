@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -o pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../../lib/common.sh"
+
+need_kubectl
 
 MANIFEST_DIR="$(sudo grep -E '^staticPodPath:' /var/lib/kubelet/config.yaml 2>/dev/null | awk '{print $2}' | tr -d '"' || true)"
 MANIFEST_DIR="${MANIFEST_DIR:-/etc/kubernetes/manifests}"
 
-sudo test -f "$MANIFEST_DIR/static-web.yaml"
-kubectl get pods -A -o json | python3 -c '
-import json, sys
-items = json.load(sys.stdin)["items"]
-assert any(
-    p["metadata"]["name"].startswith("static-web-")
-    and p.get("status", {}).get("phase") == "Running"
-    for p in items
-), "static pod static-web-* not found or not Running"
-'
-echo "Manifest static-web.yaml present in $MANIFEST_DIR and pod static-web-* Running."
+check "Manifest static-web.yaml exists in $MANIFEST_DIR" sudo test -f "$MANIFEST_DIR/static-web.yaml"
+
+running=$(kubectl get pods -A -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.phase}{"\n"}{end}' 2>/dev/null | awk '$1 ~ /^static-web-/ && $2 == "Running"' | wc -l | tr -d ' ')
+check "Static pod static-web-* is Running" test "$running" -gt 0
+
+summary

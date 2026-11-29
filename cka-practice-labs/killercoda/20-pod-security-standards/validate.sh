@@ -1,48 +1,65 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -o pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../../lib/common.sh"
+
+need_kubectl
 
 NS=exercise-20
 BASE=exercise-20-baseline
 AUDIT=exercise-20-audit
 
 label_value() {
-  kubectl get namespace "$1" -o json | python3 -c '
-import json, sys
-ns = json.load(sys.stdin)
-print(ns["metadata"].get("labels", {}).get("pod-security.kubernetes.io/'"$2"'", ""))
-'
+  kubectl get namespace "$1" \
+    -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/'"$2"'}' 2>/dev/null || true
 }
 
-[[ "$(label_value "$NS" enforce)" == restricted ]] || { echo "FAIL: $NS must have enforce=restricted" >&2; exit 1; }
-[[ "$(label_value "$BASE" enforce)" == baseline ]] || { echo "FAIL: $BASE must have enforce=baseline" >&2; exit 1; }
-[[ "$(label_value "$AUDIT" audit)" == restricted ]] || { echo "FAIL: $AUDIT must have audit=restricted" >&2; exit 1; }
-[[ "$(label_value "$AUDIT" warn)" == restricted ]] || { echo "FAIL: $AUDIT must have warn=restricted" >&2; exit 1; }
-[[ -z "$(label_value "$AUDIT" enforce)" ]] || { echo "FAIL: $AUDIT must not have enforce" >&2; exit 1; }
+namespace_exists() {
+  kubectl get namespace "$1" >/dev/null 2>&1
+}
 
-kubectl wait --for=condition=Ready pod/safe-pod -n "$BASE" --timeout=120s
-kubectl get pod safe-pod -n "$BASE" -o json | python3 -c '
-import json, sys
-p = json.load(sys.stdin)
-sc = p["spec"].get("securityContext", {})
-assert sc.get("runAsNonRoot") is True, sc
-assert sc.get("runAsUser") == 1000, sc
-'
+namespace_has_no_enforce() {
+  namespace_exists "$AUDIT" || return 1
+  [[ -z "$(label_value "$AUDIT" enforce)" ]]
+}
 
-kubectl wait --for=condition=Ready pod/audit-pod -n "$AUDIT" --timeout=120s
-kubectl get pod audit-pod -n "$AUDIT" -o json | python3 -c '
-import json, sys
-p = json.load(sys.stdin)
-assert p["status"]["phase"] == "Running", p["status"]
-'
+privileged_rejected() {
+  local ns="$1" pod="$2"
+  namespace_exists "$ns" || return 1
+  ! kubectl run "$pod" --image=nginx:1.28 --privileged -n "$ns" --dry-run=server >/dev/null 2>&1
+}
 
-if kubectl run rogue-check --image=nginx:1.28 --privileged -n "$NS" --dry-run=server >/dev/null 2>&1; then
-  echo "FAIL: a privileged pod was accepted in the restricted namespace" >&2
-  exit 1
-fi
-if kubectl run priv-check --image=nginx:1.28 --privileged -n "$BASE" --dry-run=server >/dev/null 2>&1; then
-  echo "FAIL: a privileged pod was accepted in the baseline namespace" >&2
-  exit 1
-fi
+value=$(label_value "$NS" enforce)
+check_eq "Namespace $NS enforces restricted" "$value" "restricted"
 
-echo "PSS: labels, allowed pods, and expected rejections are compliant."
-echo "The warning and audit log for the audit part still need to be observed manually."
+value=$(label_value "$BASE" enforce)
+check_eq "Namespace $BASE enforces baseline" "$value" "baseline"
+
+value=$(label_value "$AUDIT" audit)
+check_eq "Namespace $AUDIT audits restricted" "$value" "restricted"
+
+value=$(label_value "$AUDIT" warn)
+check_eq "Namespace $AUDIT warns on restricted" "$value" "restricted"
+
+check "Namespace $AUDIT has no enforce label" namespace_has_no_enforce
+
+kubectl -n "$BASE" wait --for=condition=Ready pod/safe-pod --timeout=120s >/dev/null 2>&1 || true
+check "Pod safe-pod is Ready" pod_ready "$BASE" safe-pod
+
+value=$(kubectl -n "$BASE" get pod safe-pod -o jsonpath='{.spec.securityContext.runAsNonRoot}' 2>/dev/null || true)
+check_eq "Pod safe-pod sets runAsNonRoot: true" "$value" "true"
+
+value=$(kubectl -n "$BASE" get pod safe-pod -o jsonpath='{.spec.securityContext.runAsUser}' 2>/dev/null || true)
+check_eq "Pod safe-pod sets runAsUser: 1000" "$value" "1000"
+
+kubectl -n "$AUDIT" wait --for=condition=Ready pod/audit-pod --timeout=120s >/dev/null 2>&1 || true
+value=$(pod_phase "$AUDIT" audit-pod)
+check_eq "Pod audit-pod is Running" "$value" "Running"
+
+check "Privileged Pod is rejected in $NS (restricted)" privileged_rejected "$NS" rogue-check
+check "Privileged Pod is rejected in $BASE (baseline)" privileged_rejected "$BASE" priv-check
+
+info "The warning and audit log for the audit part still need to be observed manually."
+
+summary

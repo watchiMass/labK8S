@@ -1,28 +1,31 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -o pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../../lib/common.sh"
+
+need_kubectl
+
 STATE_DIR="${CKA_STATE_DIR:-$HOME/.cka-labs}"
 mkdir -p "$STATE_DIR"
 
-kubectl get deployment drain-test -o json | python3 -c '
-import json, sys
-d = json.load(sys.stdin)
-assert d["spec"]["replicas"] == 6, d["spec"]["replicas"]
-assert d.get("status", {}).get("availableReplicas", 0) == 6, d.get("status", {})
-'
+value=$(kubectl get deployment drain-test -o jsonpath='{.spec.replicas}' 2>/dev/null || true)
+check_eq "Deployment drain-test has 6 replicas" "$value" "6"
+
+value=$(kubectl get deployment drain-test -o jsonpath='{.status.availableReplicas}' 2>/dev/null || true)
+check_eq "Deployment drain-test has 6 available replicas" "$value" "6"
 
 MARKER=${STATE_DIR}/cka-08-node-state
 if [[ -r "$MARKER" ]]; then
   mapfile -t STATE < "$MARKER"
   NODE_NAME="${STATE[0]:-}"
   if [[ -n "$NODE_NAME" ]]; then
-    kubectl get node "$NODE_NAME" -o json | python3 -c '
-import json, sys
-n = json.load(sys.stdin)
-assert not n["spec"].get("unschedulable", False), "the node is still cordoned"
-'
-    echo "Node $NODE_NAME uncordoned."
+    node_uncordoned() {
+      kubectl get node "$NODE_NAME" >/dev/null 2>&1 || return 1
+      [[ "$(kubectl get node "$NODE_NAME" -o jsonpath='{.spec.unschedulable}' 2>/dev/null)" != "true" ]]
+    }
+    check "Node $NODE_NAME is not cordoned" node_uncordoned
   fi
 fi
 
-kubectl get pods -o wide
-echo "Deployment drain-test has 6 available replicas; the saved node is schedulable."
+summary

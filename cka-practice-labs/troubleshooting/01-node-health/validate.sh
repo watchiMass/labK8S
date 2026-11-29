@@ -14,7 +14,7 @@ if [[ -f "$SCRIPT_DIR/node.txt" ]]; then
   NODE=$(cat "$SCRIPT_DIR/node.txt")
 fi
 if [[ -z "$NODE" ]]; then
-  fail "node.txt is missing; run setup.sh first"
+  fail "node.txt exists" "resource exists / setup.sh has been run" "not found"
   summary
 fi
 

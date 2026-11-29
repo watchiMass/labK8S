@@ -44,22 +44,34 @@ body=$(http_body "$OPS" ops "http://$HOST_DB/")
 check_contains "ops reaches db over HTTP" "$body" "db"
 
 # --- denied paths ----------------------------------------------------------
-if denied "$FRONT" front "http://$HOST_DB/"; then
+front_ready=$(kubectl -n "$FRONT" get pod front \
+  -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+db_policy=$(kubectl -n "$DB" get networkpolicy default-deny -o name 2>/dev/null || true)
+db_endpoints=$(endpoint_count "$DB" db)
+if [[ -z "$db_policy" || "$front_ready" != "True" || "${db_endpoints:-0}" -lt 1 ]]; then
+  fail "front is denied access to db" "NetworkPolicy default-deny exists in $DB, Pod front Ready and Service db has ready endpoints" "policy='${db_policy:-not found}', ready='${front_ready:-not found}', db endpoints='${db_endpoints:-0}'"
+elif denied "$FRONT" front "http://$HOST_DB/"; then
   pass "front is denied access to db"
 else
-  fail "front can reach db but must stay denied"
+  fail "front is denied access to db" "connection blocked" "connection succeeded"
 fi
 
-if denied "$DB" db-client "http://$HOST_API/"; then
+dbclient_ready=$(kubectl -n "$DB" get pod db-client \
+  -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+api_policy=$(kubectl -n "$API" get networkpolicy default-deny -o name 2>/dev/null || true)
+api_endpoints=$(endpoint_count "$API" api)
+if [[ -z "$api_policy" || "$dbclient_ready" != "True" || "${api_endpoints:-0}" -lt 1 ]]; then
+  fail "db-client is denied access to api" "NetworkPolicy default-deny exists in $API, Pod db-client Ready and Service api has ready endpoints" "policy='${api_policy:-not found}', ready='${dbclient_ready:-not found}', api endpoints='${api_endpoints:-0}'"
+elif denied "$DB" db-client "http://$HOST_API/"; then
   pass "db-client is denied access to api"
 else
-  fail "db-client can reach api but must stay denied"
+  fail "db-client is denied access to api" "connection blocked" "connection succeeded"
 fi
 
 # --- cluster DNS from every client ----------------------------------------
 kube_ip=$(kubectl get service kubernetes -o jsonpath='{.spec.clusterIP}' 2>/dev/null || true)
 if [[ -z "$kube_ip" ]]; then
-  fail "Could not read the ClusterIP of Service kubernetes"
+  fail "ClusterIP of Service kubernetes is available" "ClusterIP found" "not found"
 else
   for pair in "$FRONT:front" "$API:api-client" "$DB:db-client" "$OPS:ops"; do
     ns="${pair%%:*}"
@@ -75,7 +87,7 @@ for ns in "$FRONT" "$API" "$DB" "$OPS"; do
   types=$(kubectl -n "$ns" get networkpolicy default-deny \
     -o jsonpath='{.spec.policyTypes[*]}' 2>/dev/null || true)
   if [[ -z "$types" ]]; then
-    fail "NetworkPolicy default-deny is missing in namespace $ns"
+    fail "NetworkPolicy default-deny exists in namespace $ns" "resource exists / setup.sh has been run" "not found"
   else
     check_contains "$ns/default-deny still applies to Ingress" "$types" "Ingress"
     check_contains "$ns/default-deny still applies to Egress" "$types" "Egress"

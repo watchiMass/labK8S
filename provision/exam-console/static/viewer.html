@@ -7,9 +7,9 @@
 <body>
   <p>Loading the remote desktop…</p>
   <script>
-    /* Redirige vers l'interface noVNC officielle, servie en same-origin par
-       l'ExamUI (les fichiers viennent de /vendor/novnc/). Les paramètres
-       host/port/path/password sont ceux du WebSocket websockify de base. */
+    /* Redirects to the official noVNC UI, served same-origin by the ExamUI
+       (files come from /vendor/novnc/). host/port/path/password are the
+       websockify WebSocket parameters of the control-plane VM. */
     (async () => {
       try {
         const config = await (await fetch("/api/config")).json();

@@ -29,21 +29,21 @@ if wait_deployment "$NS" orders-api 90; then
   if [[ "$sustained_ready" == "1" ]]; then
     pass "Deployment orders-api is 1/1 Ready"
   else
-    fail "Deployment orders-api is not stably 1/1 Ready (got '${sustained_ready}')"
+    fail "Deployment orders-api stays 1/1 Ready" "readyReplicas=1 after the settle period" "${sustained_ready:-0}"
   fi
 else
-  fail "Deployment orders-api is not 1/1 Ready"
+  fail "Deployment orders-api becomes 1/1 Ready" "readyReplicas=1" "not ready within 90 s"
 fi
 
 pod=$(kubectl -n "$NS" get pods -l app=orders-api \
   -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
 if [[ -z "$pod" ]]; then
-  fail "No Pod found for Deployment orders-api"
+  fail "Pod for Deployment orders-api exists" "a Pod matching label app=orders-api" "not found"
 else
   if pod_ready "$NS" "$pod"; then
     pass "Pod $pod is Ready"
   else
-    fail "Pod $pod is not Ready"
+    fail "Pod $pod is Ready" "Ready condition True" "not Ready"
   fi
 
   logs=$(kubectl -n "$NS" logs "$pod" --tail=100 2>/dev/null || true)
@@ -58,6 +58,10 @@ crashloop_pods() {
 }
 no_crashloop() { [[ -z "$(crashloop_pods)" ]]; }
 wait_until 30 no_crashloop || true
-check_eq "No Pod is in CrashLoopBackOff" "$(crashloop_pods)" ""
+if [[ -n "$pod" ]]; then
+  check_eq "No Pod is in CrashLoopBackOff" "$(crashloop_pods)" ""
+else
+  fail "No Pod is in CrashLoopBackOff" "a Pod exists to inspect" "not found"
+fi
 
 summary

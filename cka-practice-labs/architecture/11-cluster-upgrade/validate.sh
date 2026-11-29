@@ -14,7 +14,7 @@ check_deployment_ready() {
   if [[ -n "$want" && "$want" -gt 0 && "$ready" == "$want" ]]; then
     pass "$label is Ready ($ready/$want)"
   else
-    fail "$label is not Ready (got '${ready:-none}/${want:-none}', want all replicas Ready)"
+    fail "$label is Ready" "all replicas Ready" "${ready:-none}/${want:-none} ready"
   fi
 }
 
@@ -27,17 +27,17 @@ check_daemonset_ready() {
   if [[ -n "$want" && "$want" -gt 0 && "$ready" == "$want" ]]; then
     pass "$label DaemonSet is Ready ($ready/$want)"
   else
-    fail "$label DaemonSet is not Ready (got '${ready:-none}/${want:-none}', want all scheduled pods Ready)"
+    fail "$label DaemonSet is Ready" "all scheduled pods Ready" "${ready:-none}/${want:-none} ready"
   fi
 }
 
 if ! command -v kubectl >/dev/null 2>&1; then
-  fail "kubectl is not installed or not in PATH."
+  fail "kubectl available in PATH" "command found" "not found"
   summary
 fi
 
 if ! kubectl get --raw=/readyz --request-timeout=5s >/dev/null 2>&1; then
-  fail "Kubernetes API is not reachable with the current kubeconfig."
+  fail "Kubernetes API reachable with the current kubeconfig" "GET /readyz succeeds" "unreachable"
   summary
 fi
 pass "Kubernetes API is reachable"
@@ -45,7 +45,7 @@ pass "Kubernetes API is reachable"
 nodes="$(kubectl get nodes \
   -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null | sed '/^$/d')"
 if [[ -z "$nodes" ]]; then
-  fail "No nodes are registered in the cluster."
+  fail "Nodes are registered in the cluster" ">= 1 node" "0 nodes"
   summary
 fi
 
@@ -66,7 +66,7 @@ while IFS= read -r node; do
   unschedulable="$(kubectl get node "$node" \
     -o jsonpath='{.spec.unschedulable}' 2>/dev/null || true)"
   if [[ "$unschedulable" == "true" ]]; then
-    fail "Node $node is still cordoned (unschedulable)"
+    fail "Node $node is schedulable" "unschedulable=false" "unschedulable=true"
   else
     pass "Node $node is schedulable"
   fi

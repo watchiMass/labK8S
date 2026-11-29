@@ -9,12 +9,12 @@ NS=cka-a10
 NODE_FILE="$SCRIPT_DIR/node.txt"
 
 if ! command -v kubectl >/dev/null 2>&1; then
-  fail "kubectl is not installed or not in PATH."
+  fail "kubectl available in PATH" "command found" "not found"
   summary
 fi
 
 if ! kubectl get --raw=/readyz --request-timeout=5s >/dev/null 2>&1; then
-  fail "Kubernetes API is not reachable with the current kubeconfig."
+  fail "Kubernetes API reachable with the current kubeconfig" "GET /readyz succeeds" "unreachable"
   summary
 fi
 
@@ -23,7 +23,7 @@ if [[ -f "$NODE_FILE" ]]; then
   NODE="$(head -n1 "$NODE_FILE")"
 fi
 if [[ -z "$NODE" ]]; then
-  fail "node.txt is missing; run setup.sh first"
+  fail "node.txt exists" "resource exists / setup.sh has been run" "not found"
   summary
 fi
 
@@ -46,7 +46,7 @@ if ssh -o BatchMode=yes -o ConnectTimeout=10 "$NODE" \
   2>/dev/null; then
   pass "containerd uses SystemdCgroup = true on $NODE"
 else
-  fail "containerd on $NODE does not use SystemdCgroup = true"
+  fail "containerd on $NODE uses SystemdCgroup = true" "SystemdCgroup = true in /etc/containerd/config.toml" "not set or file unreadable"
 fi
 
 cri_endpoint=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$NODE" \
@@ -55,7 +55,7 @@ cri_endpoint=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$NODE" \
 if [[ -n "$cri_endpoint" && "$cri_endpoint" == *containerd.sock && "$cri_endpoint" != *broken* ]]; then
   pass "kubelet points at the containerd CRI socket on $NODE ($cri_endpoint)"
 else
-  fail "kubelet CRI endpoint on $NODE is '${cri_endpoint:-empty}', expected the containerd socket without '.broken'"
+  fail "kubelet CRI endpoint on $NODE points at the containerd socket" "containerd socket without '.broken'" "${cri_endpoint:-empty}"
 fi
 
 wait_pod_ready "$NS" probe 120 || true

@@ -18,8 +18,16 @@ for lab in "$ROOT"/*/; do
     [[ -x "$lab/$file" ]] || { echo "Script is not executable: $lab/$file" >&2; exit 1; }
   done
 
-  grep -q 'set -euo pipefail' "$lab/validate.sh" \
-    || { echo "validate.sh must use set -euo pipefail: $lab" >&2; exit 1; }
+  grep -q 'lib/common.sh' "$lab/validate.sh" \
+    || { echo "validate.sh must source lib/common.sh: $lab" >&2; exit 1; }
+  grep -qE '^summary( |$)' "$lab/validate.sh" \
+    || { echo "validate.sh must end with summary: $lab" >&2; exit 1; }
+  if grep -qE '^set -e' "$lab/validate.sh"; then
+    echo "validate.sh must not use set -e (checks must all run): $lab" >&2
+    exit 1
+  fi
+  grep -qE '\bcheck(_eq|_contains)? ' "$lab/validate.sh" \
+    || { echo "validate.sh must use the check helpers: $lab" >&2; exit 1; }
   grep -q '^# ' "$lab/README.md" \
     || { echo "README.md has no level-1 title: $lab" >&2; exit 1; }
   if grep -q '/root/' "$lab"/*.sh "$lab/README.md"; then

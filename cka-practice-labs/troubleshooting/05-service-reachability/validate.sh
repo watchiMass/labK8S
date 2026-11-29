@@ -20,7 +20,7 @@ check_eq "Service web exposes port 80" "$svc_port" "80"
 want_ip=$(cat "$SCRIPT_DIR/clusterip.txt" 2>/dev/null || true)
 got_ip=$(kubectl -n "$NS" get service web -o jsonpath='{.spec.clusterIP}' 2>/dev/null || true)
 if [[ -z "$want_ip" ]]; then
-  fail "clusterip.txt is missing; run setup.sh first"
+  fail "clusterip.txt exists" "resource exists / setup.sh has been run" "not found"
 else
   check_eq "Service web keeps its original ClusterIP" "$got_ip" "$want_ip"
 fi
@@ -32,7 +32,7 @@ ready_endpoints=$(kubectl -n "$NS" get endpointslices \
 if [[ "$ready_endpoints" -ge 2 ]]; then
   pass "Service web publishes 2 ready endpoints ($ready_endpoints found)"
 else
-  fail "Service web publishes $ready_endpoints ready endpoint(s), expected 2"
+  fail "Service web publishes 2 ready endpoints" "2" "$ready_endpoints"
 fi
 
 image=$(kubectl -n "$NS" get deployment web \

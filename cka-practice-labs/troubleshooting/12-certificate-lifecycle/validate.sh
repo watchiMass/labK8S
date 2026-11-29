@@ -15,13 +15,13 @@ info "Validating the control-plane certificate renewal..."
 if openssl x509 -checkend 25920000 -noout -in "$PKI/apiserver.crt" >/dev/null 2>&1; then
   pass "apiserver.crt is valid for at least 300 days"
 else
-  fail "apiserver.crt expires in less than 300 days (or cannot be read)"
+  fail "apiserver.crt is valid for at least 300 days" ">= 300 days remaining" "expires sooner or file unreadable"
 fi
 
 if openssl x509 -checkend 25920000 -noout -in "$PKI/etcd/server.crt" >/dev/null 2>&1; then
   pass "etcd server.crt is valid for at least 300 days"
 else
-  fail "etcd server.crt expires in less than 300 days (or cannot be read)"
+  fail "etcd server.crt is valid for at least 300 days" ">= 300 days remaining" "expires sooner or file unreadable"
 fi
 
 if [[ -s "$CA_FILE" ]]; then
@@ -34,7 +34,7 @@ if [[ -s "$CA_FILE" ]]; then
   check_eq "Cluster CA certificate was not replaced" "$got_ca" "$want_ca"
   check_eq "etcd CA certificate was not replaced" "$got_etcd_ca" "$want_etcd_ca"
 else
-  fail "ca.sha256 is missing; run setup.sh first"
+  fail "ca.sha256 present and non-empty" "resource exists / setup.sh has been run" "not found or empty"
 fi
 
 pod_condition_ready() {
@@ -62,7 +62,7 @@ check_eq "etcd static Pod is Ready" "$etcd_ready" "True"
 if kubectl get --raw=/readyz >/dev/null 2>&1; then
   pass "The Kubernetes API responds to /readyz"
 else
-  fail "The Kubernetes API does not respond to /readyz"
+  fail "The Kubernetes API responds to /readyz" "/readyz returns ok" "request failed"
 fi
 
 summary

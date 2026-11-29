@@ -20,7 +20,7 @@ if [[ -f "$BASE" ]]; then
   base_replicas=$(awk '/^[[:space:]]*replicas:/ {print $2; exit}' "$BASE")
   check_eq "Base Deployment still has 1 replica" "$base_replicas" "1"
 else
-  fail "base/deployment.yaml is missing; the base must not be removed"
+  fail "base/deployment.yaml exists" "resource exists; the base must not be removed" "not found"
 fi
 
 if kubectl -n "$NS" get deployment prod-web >/dev/null 2>&1; then
@@ -57,7 +57,7 @@ labelled_pods=$(kubectl -n "$NS" get pods -l tier=frontend --no-headers 2>/dev/n
 if [[ "$labelled_pods" -ge 3 ]]; then
   pass "3 running Pods carry the label tier=frontend ($labelled_pods found)"
 else
-  fail "Only $labelled_pods Pod(s) carry the label tier=frontend, expected 3"
+  fail "3 Pods carry the label tier=frontend" ">= 3" "$labelled_pods"
 fi
 
 summary
