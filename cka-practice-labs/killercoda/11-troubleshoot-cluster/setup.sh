@@ -1,7 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../../lib/common.sh"
+
+case "${SCENARIO:-A}" in
+  A) ;;
+  B) exec bash "$SCRIPT_DIR/setup-b.sh" ;;
+  C) exec bash "$SCRIPT_DIR/setup-c.sh" ;;
+  D) die "Scenario D is inspection-only; no audit-server changes are applied." ;;
+  *) die "Unknown scenario '${SCENARIO}'. Choose A, B, or C." ;;
+esac
 
 STATE_DIR="${CKA_STATE_DIR:-$HOME/.cka-labs}"
 mkdir -p "$STATE_DIR"
@@ -20,5 +29,5 @@ ssh -o BatchMode=yes -o ConnectTimeout=5 "$NODE" 'sudo -n systemctl is-active ku
 printf '%s\n' "$NODE" > "$STATE_DIR/cka-11-worker"
 
 kubectl get nodes -o wide
-echo "Scenario A: worker $NODE (recorded for reset.sh)."
-echo "Do not stop kubelet on a shared cluster."
+echo "Scenario A prepared: worker $NODE (recorded for reset.sh)."
+echo "Stop kubelet manually on this worker to begin Scenario A."

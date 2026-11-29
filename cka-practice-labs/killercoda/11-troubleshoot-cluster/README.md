@@ -1,8 +1,8 @@
 # Exercise 11 — Troubleshoot Cluster Components
 
-**Environment: kubeadm-VMs · ~20 minutes**
+**Environment: kubeadm-VMs · ~20 minutes per scenario**
 
-> Scenario A stops kubelet on a worker over SSH; reset restarts it. setup.sh records the worker.
+> Set up and reset one scenario at a time. Scenarios B and C intentionally break a cluster component and have separate backups.
 
 > Run this exercise on the control-plane node (`base`), from the desktop terminal.
 
@@ -15,6 +15,8 @@
 
 ### Scenario A: Broken kubelet
 
+Prepare with `bash setup.sh` (or `SCENARIO=A bash setup.sh`). The setup records a worker; stop kubelet manually to start the fault:
+
 1. SSH to a worker node.
 2. Stop the kubelet service.
 3. From the control plane, observe the node become `NotReady`.
@@ -22,6 +24,8 @@
 5. Restart kubelet and verify the node returns to `Ready`.
 
 ### Scenario B: CoreDNS
+
+Apply the fault with `SCENARIO=B bash setup.sh`. It appends an invalid directive to the CoreDNS Corefile.
 
 1. Create a Pod and try to resolve a Service name.
 2. Inspect the CoreDNS Pods in `kube-system`.
@@ -32,12 +36,16 @@
 
 ### Scenario C: kube-proxy
 
+Apply the fault with `SCENARIO=C bash setup.sh`. It sets an invalid `mode` in the kube-proxy ConfigMap.
+
 1. Check whether kube-proxy Pods are running on all nodes.
 2. Inspect the kube-proxy logs.
 3. Inspect the kube-proxy ConfigMap.
 4. Check the iptables rules on a node.
 
 ### Scenario D: API server audit logs
+
+This is an inspection-only scenario; setup does not change the kube-apiserver or enable audit logging.
 
 1. Find where audit logs are stored on the control-plane node.
 2. Check the audit policy in the kube-apiserver manifest.
@@ -47,6 +55,8 @@
 
 ## Verify
 
+Run these checks after restoring Scenario B or C; they are expected to fail while those faults are active.
+
 ```bash
 k get nodes
 k run test-dns --image=busybox:1.36 --rm -it -- nslookup kubernetes
@@ -55,8 +65,10 @@ k get endpoints -n kube-system
 
 ## Cleanup
 
-`reset.sh` restarts kubelet on the worker used in Scenario A:
+Use the matching scenario when resetting B or C; the saved original configuration is restored:
 
 ```bash
-bash reset.sh
+SCENARIO=A bash reset.sh  # restart the Scenario A worker
+SCENARIO=B bash reset.sh  # restore the original CoreDNS Corefile
+SCENARIO=C bash reset.sh  # restore the original kube-proxy configuration
 ```

@@ -25,8 +25,8 @@ kubectl get pods -n kube-system -l k8s-app=kube-dns -o wide
 kubectl logs -n kube-system -l k8s-app=kube-dns
 kubectl get configmap coredns -n kube-system -o yaml
 kubectl get endpoints kube-dns -n kube-system
-kubectl -n kube-system rollout restart deployment/coredns   # after fixing the Corefile
 ```
+The setup appends an unsupported directive to the Corefile. Remove it (or restore the saved Corefile with `SCENARIO=B bash reset.sh`) and wait for CoreDNS to become ready.
 
 ### Scenario C — kube-proxy
 ```bash
@@ -35,6 +35,7 @@ kubectl logs -n kube-system -l k8s-app=kube-proxy
 kubectl get configmap kube-proxy -n kube-system -o yaml
 sudo iptables -t nat -L KUBE-SERVICES -n | head
 ```
+The setup sets the kube-proxy configuration `mode` to an invalid value. Correct it (or restore the saved configuration with `SCENARIO=C bash reset.sh`) and wait for the DaemonSet Pods to become ready.
 
 ### Scenario D — API server audit logs
 ```bash
@@ -53,6 +54,8 @@ bash validate.sh
 
 ## Notes
 
-- `setup.sh` records the worker in `~/.cka-labs/cka-11-worker`; `reset.sh` restarts kubelet there and deletes the `test-dns` Pod.
-- The automated validator only checks cluster health: Ready nodes, CoreDNS, kube-proxy, `kube-dns` endpoints, and DNS resolution. Scenarios A-D remain inspection exercises.
+- `setup.sh` records the worker for Scenario A. Set `SCENARIO=B` or `SCENARIO=C` to apply those faults individually; `reset.sh` restores the saved component configuration.
+- Scenarios B and C disrupt cluster DNS and Service networking until reset. Do not apply them together or on a shared cluster.
+- The automated validator only checks cluster health: Ready nodes, CoreDNS, kube-proxy, `kube-dns` endpoints, and DNS resolution. It is expected to fail while Scenario B or C is active.
+- Scenario D is inspection-only and depends on audit logging already being enabled on the cluster.
 - The actual audit path is the one in `--audit-log-path`; if the option is absent, audit logging is not enabled on this lab.

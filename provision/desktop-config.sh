@@ -19,7 +19,6 @@ PANEL="${XFCE}/panel"
 install -m 0755 "${ASSETS}/cka-theme.sh" /usr/local/bin/cka-theme.sh
 install -m 0755 "${ASSETS}/cka-keyboard.sh" /usr/local/bin/cka-keyboard.sh
 install -m 0755 "${ASSETS}/cka-codium.sh" /usr/local/bin/cka-codium
-install -m 0755 "${ASSETS}/cka-clipboard.sh" /usr/local/bin/cka-clipboard.sh
 
 # --- Wallpaper ---
 install -d -m 0755 /usr/share/backgrounds
@@ -81,7 +80,7 @@ rm -f /etc/firefox/policies/policies.json \
 
 # --- Services du desktop d'examen ---
 CANDIDATE_UID="$(id -u candidate)"
-for unit in exam-xvfb exam-desktop exam-clipboard exam-vnc exam-novnc; do
+for unit in exam-xvfb exam-desktop exam-vnc exam-novnc; do
   sed "s/@CANDIDATE_UID@/${CANDIDATE_UID}/g" "${ASSETS}/systemd/${unit}.service" \
     > "/etc/systemd/system/${unit}.service"
   chmod 0644 "/etc/systemd/system/${unit}.service"
@@ -99,7 +98,6 @@ chown -R candidate:candidate /home/candidate
 systemctl daemon-reload
 systemctl enable --now exam-xvfb.service
 systemctl enable --now exam-desktop.service
-systemctl enable --now exam-clipboard.service
 systemctl enable --now exam-vnc.service
 systemctl enable --now exam-novnc.service
 systemctl enable --now xrdp.service

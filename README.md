@@ -208,7 +208,7 @@ the account password, the other two update the VNC password).
 ## Troubleshooting
 
 ```bash
-vagrant ssh cp1 -c 'systemctl status exam-xvfb exam-desktop exam-clipboard exam-vnc exam-novnc exam-console xrdp'
+vagrant ssh cp1 -c 'systemctl status exam-xvfb exam-desktop exam-vnc exam-novnc exam-console xrdp'
 vagrant ssh cp1 -c 'journalctl -u exam-desktop -u exam-console -n 100 --no-pager'
 ```
 

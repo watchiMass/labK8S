@@ -222,9 +222,9 @@ The ExamUI and remote desktop now support bidirectional clipboard:
   pushes the selection to the remote clipboard;
 - per-code-block "Copy to desktop" and the "Copy task" button;
 - "Copy from desktop" reads the noVNC clipboard and copies it to the host;
-- `exam-clipboard.service` (autocutsel) keeps the X11 PRIMARY and CLIPBOARD
-  selections synchronized so `Ctrl+Shift+V` works in applications.
-  Verified by setting either selection on `DISPLAY=:1` and reading the other.
+- x11vnc's native clipboard support handles the X11 side, so copy/paste inside
+  the VM keeps working; no extra clipboard daemon is running.
+  Verified by setting and reading the CLIPBOARD selection on `DISPLAY=:1`.
 
 ## Final checks
 
