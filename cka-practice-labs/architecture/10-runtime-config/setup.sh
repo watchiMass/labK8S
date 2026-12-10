@@ -132,7 +132,7 @@ ssh -o BatchMode=yes "$NODE" \
        found=1
      fi
    done
-   [ "$found" -eq 1]' \
+   [ "$found" -eq 1 ]' \
   || {
   die "Could not set and verify the containerd CRI endpoint in the kubelet configuration files on $NODE."
   }
