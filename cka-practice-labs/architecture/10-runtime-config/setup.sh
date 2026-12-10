@@ -13,6 +13,8 @@ NS=cka-a10
 NODE_FILE="$SCRIPT_DIR/node.txt"
 BACKUP_CONTAINERD="$SCRIPT_DIR/containerd-config.toml.orig"
 BACKUP_KUBELET="$SCRIPT_DIR/kubelet-config.yaml.orig"
+BACKUP_INSTANCE_CONFIG="$SCRIPT_DIR/instance-config.yaml.orig"
+BACKUP_KUBEADM_FLAGS="$SCRIPT_DIR/kubeadm-flags.env.orig"
 
 node_is_control_plane() {
   kubectl get node "$1" --no-headers --show-labels 2>/dev/null \
@@ -79,6 +81,8 @@ restart_runtime() {
 
 restore_from_backups() {
   write_remote "$NODE" /var/lib/kubelet/config.yaml "$BACKUP_KUBELET"
+  write_remote "$NODE" /var/lib/kubelet/instance-config.yaml "$BACKUP_INSTANCE_CONFIG"
+  write_remote "$NODE" /var/lib/kubelet/kubeadm-flags.env "$BACKUP_KUBEADM_FLAGS"
   write_remote "$NODE" /etc/containerd/config.toml "$BACKUP_CONTAINERD"
   restart_runtime "$NODE"
   info "Waiting up to 180s for $NODE to become Ready after the restore..."
@@ -99,6 +103,12 @@ delete_namespaces "$NS"
 info "Backing up the containerd and kubelet configurations to $SCRIPT_DIR..."
 read_remote "$NODE" /etc/containerd/config.toml "$BACKUP_CONTAINERD"
 read_remote "$NODE" /var/lib/kubelet/config.yaml "$BACKUP_KUBELET"
+if ssh -o BatchMode=yes "$NODE" "sudo test -f /var/lib/kubelet/instance-config.yaml"; then
+  read_remote "$NODE" /var/lib/kubelet/instance-config.yaml "$BACKUP_INSTANCE_CONFIG"
+fi
+if ssh -o BatchMode=yes "$NODE" "sudo test -f /var/lib/kubelet/kubeadm-flags.env"; then
+  read_remote "$NODE" /var/lib/kubelet/kubeadm-flags.env "$BACKUP_KUBEADM_FLAGS"
+fi
 
 info "Setting SystemdCgroup = false in the containerd configuration on $NODE..."
 ssh -o BatchMode=yes "$NODE" \
@@ -106,17 +116,26 @@ ssh -o BatchMode=yes "$NODE" \
   || die "Could not edit the containerd configuration on $NODE."
 if ! ssh -o BatchMode=yes "$NODE" \
   'sudo grep -Eq "^[[:space:]]*SystemdCgroup[[:space:]]*=[[:space:]]*false[[:space:]]*$" /etc/containerd/config.toml'; then
-  die "Could not find 'SystemdCgroup = true' in /etc/containerd/config.toml on $NODE."
+  die "Could not set 'SystemdCgroup = false' in /etc/containerd/config.toml on $NODE."
 fi
 
 info "Pointing the kubelet CRI endpoint at a non-existent socket on $NODE..."
 ssh -o BatchMode=yes "$NODE" \
-  'sudo sed -i -e "s#unix:///var/run/containerd/containerd.sock#unix:///var/run/containerd/containerd.sock.broken#" -e "s#unix:///run/containerd/containerd.sock#unix:///run/containerd/containerd.sock.broken#" /var/lib/kubelet/config.yaml' \
-  || die "Could not edit the kubelet configuration on $NODE."
-if ! ssh -o BatchMode=yes "$NODE" \
-  'sudo grep -Eq "^[[:space:]]*containerRuntimeEndpoint:.*containerd\.sock\.broken" /var/lib/kubelet/config.yaml'; then
-  die "Could not find the containerd CRI endpoint in /var/lib/kubelet/config.yaml on $NODE."
-fi
+  'found=0
+   for file in /var/lib/kubelet/config.yaml /var/lib/kubelet/instance-config.yaml /var/lib/kubelet/kubeadm-flags.env; do
+     [ -f "$file" ] || continue
+     sudo sed -i \
+       -e "s#unix:///var/run/containerd/containerd.sock#unix:///var/run/containerd/containerd.sock.broken#g" \
+       -e "s#unix:///run/containerd/containerd.sock#unix:///run/containerd/containerd.sock.broken#g" \
+       "$file" || exit 1
+     if sudo grep -Eq "containerRuntimeEndpoint:.*containerd\.sock\.broken|--container-runtime-endpoint=unix:///([^ ]*/)?containerd/containerd\.sock\.broken" "$file"; then
+       found=1
+     fi
+   done
+   [ "$found" -eq 1]' \
+  || {
+  die "Could not set and verify the containerd CRI endpoint in the kubelet configuration files on $NODE."
+  }
 
 info "Restarting containerd and kubelet on $NODE..."
 restart_runtime "$NODE"

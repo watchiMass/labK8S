@@ -9,6 +9,8 @@ NS=cka-a10
 NODE_FILE="$SCRIPT_DIR/node.txt"
 BACKUP_CONTAINERD="$SCRIPT_DIR/containerd-config.toml.orig"
 BACKUP_KUBELET="$SCRIPT_DIR/kubelet-config.yaml.orig"
+BACKUP_INSTANCE_CONFIG="$SCRIPT_DIR/instance-config.yaml.orig"
+BACKUP_KUBEADM_FLAGS="$SCRIPT_DIR/kubeadm-flags.env.orig"
 
 NODE=""
 if [[ -s "$NODE_FILE" ]]; then
@@ -51,6 +53,8 @@ else
     if [[ -f "$BACKUP_CONTAINERD" || -f "$BACKUP_KUBELET" ]]; then
       info "Restoring the runtime configuration on $NODE..."
       restore_file "$NODE" /var/lib/kubelet/config.yaml "$BACKUP_KUBELET"
+      restore_file "$NODE" /var/lib/kubelet/instance-config.yaml "$BACKUP_INSTANCE_CONFIG"
+      restore_file "$NODE" /var/lib/kubelet/kubeadm-flags.env "$BACKUP_KUBEADM_FLAGS"
       restore_file "$NODE" /etc/containerd/config.toml "$BACKUP_CONTAINERD"
       restart_runtime "$NODE"
       if kubectl get node "$NODE" >/dev/null 2>&1; then
@@ -71,6 +75,6 @@ fi
 info "Deleting namespace $NS..."
 delete_namespaces "$NS"
 
-rm -f "$BACKUP_CONTAINERD" "$BACKUP_KUBELET" "$NODE_FILE"
+rm -f "$BACKUP_CONTAINERD" "$BACKUP_KUBELET" "$BACKUP_INSTANCE_CONFIG" "$BACKUP_KUBEADM_FLAGS" "$NODE_FILE"
 
 info "Reset complete."

@@ -49,13 +49,20 @@ else
   fail "containerd on $NODE uses SystemdCgroup = true" "SystemdCgroup = true in /etc/containerd/config.toml" "not set or file unreadable"
 fi
 
-cri_endpoint=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$NODE" \
-  "sudo grep -E 'containerRuntimeEndpoint:' /var/lib/kubelet/config.yaml" 2>/dev/null \
-  | awk '{print $2}' || true)
-if [[ -n "$cri_endpoint" && "$cri_endpoint" == *containerd.sock && "$cri_endpoint" != *broken* ]]; then
+cri_configs=(
+  /var/lib/kubelet/config.yaml
+  /var/lib/kubelet/instance-config.yaml
+  /var/lib/kubelet/kubeadm-flags.env
+)
+cri_endpoint_values=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$NODE" \
+  "sudo grep -hE 'containerRuntimeEndpoint:|--container-runtime-endpoint=' ${cri_configs[*]}" 2>/dev/null \
+  | grep -Eo 'unix:///[^ \" ]*containerd/containerd\.sock(\.broken)?' \
+  || true)
+cri_endpoint="${cri_endpoint_values%%$'\n'*}"
+if [[ -n "$cri_endpoint_values" && "$cri_endpoint_values" == *containerd.sock* && "$cri_endpoint_values" != *broken* ]]; then
   pass "kubelet points at the containerd CRI socket on $NODE ($cri_endpoint)"
 else
-  fail "kubelet CRI endpoint on $NODE points at the containerd socket" "containerd socket without '.broken'" "${cri_endpoint:-empty}"
+  fail "kubelet CRI endpoint on $NODE points at the containerd socket" "containerd socket without '.broken'" "${cri_endpoint_values:-empty}"
 fi
 
 wait_pod_ready "$NS" probe 120 || true

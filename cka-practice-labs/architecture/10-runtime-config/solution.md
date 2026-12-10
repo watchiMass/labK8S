@@ -53,7 +53,9 @@ The kubelet is therefore looking for a CRI socket that does not exist.
 ### 3. Inspect both configurations
 
 ```bash
-sudo grep -n 'containerRuntimeEndpoint' /var/lib/kubelet/config.yaml
+sudo grep -nE 'containerRuntimeEndpoint:|--container-runtime-endpoint=' \
+  /var/lib/kubelet/config.yaml /var/lib/kubelet/instance-config.yaml \
+  /var/lib/kubelet/kubeadm-flags.env 2>/dev/null
 sudo grep -n 'SystemdCgroup' /etc/containerd/config.toml
 ```
 
@@ -64,6 +66,10 @@ containerRuntimeEndpoint: unix:///var/run/containerd/containerd.sock.broken
 ...
 SystemdCgroup = false
 ```
+
+Depending on the kubeadm version, kubelet's CRI endpoint may instead appear
+as `--container-runtime-endpoint` in `kubeadm-flags.env` or as
+`containerRuntimeEndpoint` in `instance-config.yaml`.
 
 Two settings were broken during the attempted runtime update:
 
@@ -95,6 +101,14 @@ ssh "$NODE" 'sudo tee /etc/containerd/config.toml >/dev/null' \
   < containerd-config.toml.orig
 ssh "$NODE" 'sudo tee /var/lib/kubelet/config.yaml >/dev/null' \
   < kubelet-config.yaml.orig
+if [[ -f instance-config.yaml.orig ]]; then
+  ssh "$NODE" 'sudo tee /var/lib/kubelet/instance-config.yaml >/dev/null' \
+    < instance-config.yaml.orig
+fi
+if [[ -f kubeadm-flags.env.orig ]]; then
+  ssh "$NODE" 'sudo tee /var/lib/kubelet/kubeadm-flags.env >/dev/null' \
+    < kubeadm-flags.env.orig
+fi
 ```
 
 ### Option B — fix both files by hand
@@ -107,8 +121,13 @@ ssh "$NODE"
 Then, on the worker:
 
 ```bash
-# 1. Restore the original containerd socket in the kubelet
-sudo sed -i 's#containerd.sock.broken#containerd.sock#' /var/lib/kubelet/config.yaml
+# 1. Restore the original containerd socket in the kubelet's config files
+for file in /var/lib/kubelet/config.yaml /var/lib/kubelet/instance-config.yaml \
+  /var/lib/kubelet/kubeadm-flags.env; do
+  if sudo test -f "$file"; then
+    sudo sed -i 's#containerd.sock.broken#containerd.sock#' "$file"
+  fi
+done
 
 # 2. Put the systemd cgroup driver back on the containerd side
 sudo sed -i 's/SystemdCgroup = false/SystemdCgroup = true/' /etc/containerd/config.toml
@@ -117,7 +136,9 @@ sudo sed -i 's/SystemdCgroup = false/SystemdCgroup = true/' /etc/containerd/conf
 Check the result:
 
 ```bash
-sudo grep -n 'containerRuntimeEndpoint' /var/lib/kubelet/config.yaml
+sudo grep -nE 'containerRuntimeEndpoint:|--container-runtime-endpoint=' \
+  /var/lib/kubelet/config.yaml /var/lib/kubelet/instance-config.yaml \
+  /var/lib/kubelet/kubeadm-flags.env 2>/dev/null
 sudo grep -n 'SystemdCgroup' /etc/containerd/config.toml
 ```
 
@@ -159,7 +180,7 @@ becomes `Ready` again; no redeployment is needed.
 - **Runtime update**: containerd and the kubelet are two distinct components,
   with their own configuration files. A partial update can leave a wrong CRI
   socket or a different cgroup driver.
-- **CRI endpoint**: `containerRuntimeEndpoint` is the address of the CRI socket
+- **CRI endpoint**: `containerRuntimeEndpoint` (or `--container-runtime-endpoint`) is the address of the CRI socket
   used by the kubelet. A typo (`.broken`, wrong path,
   wrong socket) prevents all container management, and the node becomes
   `NotReady` even if containerd is active.
